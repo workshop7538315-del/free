@@ -354,6 +354,10 @@ export type Effect = Common &
     | { do: "peekDiscard" }
     | { do: "galvasFetch" }
     | { do: "galvasCrush" }
+    /** 手札の効果を持たないクリーチャーを n 枚見せたら、お互いの場のパーマネントを1つずつ手札に戻す */
+    | { do: "nellReveal"; n: number }
+    /** 次に唱える名前に「ネル」を含む呪文のコストが n 少なくなる */
+    | { do: "nellNext"; n: number }
   );
 
 export type TriggerEvent =
@@ -602,7 +606,8 @@ export type Ability = { text?: string } & (
 
 /** モード呪文の選択肢 */
 /** pay:混成マナ記号をその色で支払ったときだけ選べるモード(払った色で効果が変わるカード) */
-export type SpellMode = { label: string; targets?: TargetSpec[]; effects: Effect[]; pay?: Color };
+/** extra:放題(第16b弾)。このモードを選ぶと追加で払うコスト */
+export type SpellMode = { label: string; targets?: TargetSpec[]; effects: Effect[]; pay?: Color; extra?: string };
 
 /** 生成されるカード(カードリストには入らない) */
 export type GeneratedCard = {

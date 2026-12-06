@@ -210,6 +210,8 @@ export type Player = {
   hospitality?: number;
   hospitalityBuff?: number;
   nellStarted?: boolean;
+  /** 次に唱えるネルのコストの軽減 */
+  nellNext?: number;
 };
 
 export type TargetRef =
@@ -1454,6 +1456,8 @@ export class Game {
       cost = cost.replace("{X}", n > 0 ? `{${n}}` : "");
     }
     let discount = from === "hand" ? (o.handDiscount ?? 0) : 0;
+    // 次に唱えるネルのコストが少なくなる(虚無を孕む囚人 ネル)
+    if (c.name.includes("ネル") && from !== "mana") discount += this.players[p].nellNext ?? 0;
     // 刺客:手札にあるあいだ、蓄積した数だけコストが少なくなる
     if (from === "hand" && (abilityOf(c, "assassin") || o.grantedAssassin)) discount += o.assassin ?? 0;
     const aff = abilityOf(c, "affinity");
@@ -1489,7 +1493,7 @@ export class Game {
     } else if (!this.canPay(p, cost, 0, ex)) return false;
     const sp = spellAbility(c);
     if (sp?.modes) {
-      if (!sp.modes.some((m) => (m.targets ?? []).every((t) => this.targetOptions(t, p).length > 0) && (!m.pay || this.canPay(p, withPaid(cost, m.pay), 0, ex)))) return false;
+      if (!sp.modes.some((m) => (m.targets ?? []).every((t) => this.targetOptions(t, p).length > 0) && (!m.pay || this.canPay(p, withPaid(cost, m.pay), 0, ex)) && (!m.extra || this.canPay(p, cost + m.extra, 0, ex)))) return false;
     } else if (sp?.targets) {
       for (const t of sp.targets) if (this.targetOptions(t, p).length === 0) return false;
       // 同じ種類の対象を複数とる呪文(離間の計など)は、別々の対象がその数だけ必要
@@ -2291,7 +2295,7 @@ export class Game {
     let sp = spellAbility(c);
     // モード呪文:使えるモードから1つ選ぶ
     if (sp?.modes) {
-      const usable = sp.modes.filter((m) => (m.targets ?? []).every((t) => this.targetOptions(t, p).length > 0) && (!m.pay || this.canPay(p, withPaid(cost, m.pay), x, exclude)));
+      const usable = sp.modes.filter((m) => (m.targets ?? []).every((t) => this.targetOptions(t, p).length > 0) && (!m.pay || this.canPay(p, withPaid(cost, m.pay), x, exclude)) && (!m.extra || this.canPay(p, cost + m.extra, x, exclude)));
       if (!usable.length) return;
       const idx =
         usable.length === 1
@@ -2301,6 +2305,8 @@ export class Game {
       this.addLog(`${c.name}:「${mode.label}」を選んだ`, p);
       // 払った色で効果が変わるカード:混成の記号をその色で払う
       if (mode.pay) cost = withPaid(cost, mode.pay);
+      // 放題:選んだモードの追加コストを払う
+      if (mode.extra) cost = cost + mode.extra;
       sp = { a: "spell", effects: mode.effects, ...(mode.targets ? { targets: mode.targets } : {}) };
     }
     const specs = isAura(c) ? [AURA_TARGET] : sp?.targets ?? [];
@@ -2343,6 +2349,7 @@ export class Game {
     }
     this.move(o, "stack");
     this.usedCards.add(c.id);
+    if (c.name.includes("ネル") && this.players[p].nellNext) this.players[p].nellNext = undefined;
     if (isInstantCard(c) || isSorceryCard(c)) {
       this.players[p].spellsThisTurn++;
       // 狂気:青か赤のインスタントかソーサリー
@@ -4123,6 +4130,31 @@ export class Game {
       case "hospitality":
         this.gainHospitality(p, e.n, !!e.buff);
         break;
+      case "nellNext":
+        pl.nellNext = (pl.nellNext ?? 0) + e.n;
+        this.addLog(`次に唱えるネルのコストが{${pl.nellNext}}少なくなる`, p);
+        break;
+      case "nellReveal": {
+        const vs = pl.hand.filter((o) => this.isVanilla(o));
+        if (vs.length < e.n) break;
+        const mine = pl.battlefield.filter((o) => !this.galvasIncomplete(o));
+        const theirs = this.players[opp].battlefield.filter((o) => !this.galvasIncomplete(o));
+        if (!theirs.length) break;
+        if (!(await this.askYesNo(p, `${src.card.name}:手札の効果を持たないクリーチャーを${e.n}枚見せて、お互いの場のパーマネントを1つずつ手札に戻しますか?`, "may", src))) break;
+        const shown = await this.askCards(p, `見せる効果を持たないクリーチャーを${e.n}枚選んでください`, vs, e.n, "pick");
+        this.addLog(`${src.card.name}:${shown.map((o) => o.card.name).join("、")}を見せた`, p);
+        // 自分のものは、このカード(また出たときの能力が使える)を先に、トークンは後に
+        const ownSorted = [...mine].sort((a, b) => Number(b === src) - Number(a === src) || Number(a.token) - Number(b.token) || manaValue(a.card.cost) - manaValue(b.card.cost));
+        const worth = (o: Obj) => manaValue(o.card.cost) + (isCreatureCard(o.card) ? this.power(o) + this.toughness(o) : 0) + (o.token ? 3 : 0);
+        const oppSorted = [...theirs].sort((a, b) => worth(b) - worth(a));
+        const [m] = ownSorted.length ? await this.askCards(p, "手札に戻すあなたのパーマネントを選んでください", ownSorted, 1, "pick") : [];
+        const [t] = await this.askCards(p, "手札に戻す対戦相手のパーマネントを選んでください", oppSorted, 1, "pick");
+        for (const o of [m, t]) if (o && o.zone === "battlefield") {
+          this.move(o, "hand");
+          this.addLog(`${o.card.name}が持ち主の手札に戻った`, p);
+        }
+        break;
+      }
       case "morganaWhiteEtb": {
         const n = Math.max(0, src.x ?? 0);
         const h = this.players[opp].hand;

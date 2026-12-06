@@ -163,5 +163,46 @@ const murder = cards.find((c) => c.type === "インスタント" && JSON.stringi
   ok(g.hasKw(body, "飛行"), "ガルヴァス:下の翼の飛行を得る");
   ok(g.pendingTriggers.length + g.stack.length >= 11, `ガルヴァス:部位の「戦場に出たとき」が働く(脚は対象がいなければ働かない)(${g.pendingTriggers.length + g.stack.length})`);
 }
+// ---------------------------------------------------------------- 放題(虚無の産声)と虚無を孕む囚人 ネル
+{
+  const g = mk(filler(40), filler(40));
+  g.step = "main1";
+  g.active = 0;
+  const cry = put(g, 0, byName("虚無の産声"), "hand");
+  put(g, 0, byId.get("c002"), "mana");
+  ok(g.canCast(0, cry, "hand"), "放題:{1}で+{0}のモードだけ唱えられる");
+  const foe = put(g, 1, byId.get("c002"));
+  for (let i = 0; i < 2; i++) put(g, 0, byId.get("c002"), "mana");
+  await g.cast(0, cry, "hand");
+  await g.resolveTop();
+  const born = g.players[0].hand.filter((o: any) => o.card.name === "産み落とされた虚無").length;
+  ok(born === 5 && foe.zone !== "battlefield", `放題:{3}払えば両方(生成${born}枚、破壊)`);
+  // 虚無を孕む囚人 ネル:2枚見せてお互いの場から1つずつ戻す
+  const nell = g.newObj(byName("虚無を孕む囚人 ネル"), 0, "hand");
+  g.players[0].hand.push(nell);
+  const foe2 = put(g, 1, byId.get("c002"));
+  g.enterBattlefield(nell, 0);
+  await g.flushTriggers();
+  while (g.stack.length) {
+    await g.resolveTop();
+    await g.flushTriggers();
+  }
+  ok(foe2.zone === "hand" && nell.zone === "hand", "囚人ネル:お互いのパーマネントを1つずつ手札に戻す");
+  g.enterBattlefield(nell, 0);
+  await g.flushTriggers();
+  while (g.stack.length) {
+    await g.resolveTop();
+    await g.flushTriggers();
+  }
+  g.destroy(nell);
+  g.checkState();
+  await g.flushTriggers();
+  while (g.stack.length) {
+    await g.resolveTop();
+    await g.flushTriggers();
+  }
+  const big = put(g, 0, byName("喰災の咎人 ネル"), "hand");
+  ok(g.effectiveCost(0, big, "hand") === "{2}{C}{C}", `囚人ネル:死亡すると次のネルが{1}軽い(${g.effectiveCost(0, big, "hand")})`);
+}
 console.log(fail ? `${fail}件失敗` : "すべて成功");
 process.exit(fail ? 1 : 0);
