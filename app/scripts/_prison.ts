@@ -176,7 +176,7 @@ const murder = cards.find((c) => c.type === "インスタント" && JSON.stringi
   await g.cast(0, cry, "hand");
   await g.resolveTop();
   const born = g.players[0].hand.filter((o: any) => o.card.name === "産み落とされた虚無").length;
-  ok(born === 5 && foe.zone !== "battlefield", `放題:{3}払えば両方(生成${born}枚、破壊)`);
+  ok(born === 3 && foe.zone !== "battlefield", `放題:{3}払えば両方(生成${born}枚、破壊)`);
   // 虚無を孕む囚人 ネル:2枚見せてお互いの場から1つずつ戻す
   const nell = g.newObj(byName("虚無を孕む囚人 ネル"), 0, "hand");
   g.players[0].hand.push(nell);
