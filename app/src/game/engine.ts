@@ -798,7 +798,10 @@ export class Game {
           const foe = this.other(o.owner);
           for (const src of this.sources(foe))
             for (const ab of this.activeAbilities(src)) if (ab.a === "trigger" && ab.on === "oppDiscard") this.pendingTriggers.push({ obj: src, ability: ab, controller: foe });
-          for (const h of this.players[foe].hand) if (abilityOf(h.card, "discardDiscount")) h.handDiscount = (h.handDiscount ?? 0) + 1;
+          for (const h of this.players[foe].hand) {
+            const dd = abilityOf(h.card, "discardDiscount");
+            if (dd) h.handDiscount = (h.handDiscount ?? 0) + (dd.n ?? 1);
+          }
         }
         break;
       case "library":

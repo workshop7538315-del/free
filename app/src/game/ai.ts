@@ -487,6 +487,13 @@ function scoreCast(g: Game, p: PlayerId, a: Extract<Action, { type: "cast" }>, m
       if (expect < 4.6 && me.hand.length > 2) return -1;
       v += expect >= 5 ? 4 : 0;
     }
+    // 効果を持たないクリーチャーは、手札に喰災の咎人 ネルがあるなら、ネルの公開のために取っておく
+    if (abilitiesOf(c).length === 0) {
+      const me = g.players[p];
+      const nell = me.hand.some((x) => abilitiesOf(x.card).some((a) => a.a === "trigger" && a.on === "etb" && a.effects.some((e) => e.do === "nellEtb")));
+      const held = me.hand.filter((x) => isCreatureCard(x.card) && abilitiesOf(x.card).length === 0).length;
+      if (nell && held <= 6 && !me.blessings.includes("虚無の歓待")) return -1;
+    }
     // オルドレニア刑務所 所長 セラフィナ:追放できるパーマネントがあるときに出す
     if (abilitiesOf(c).some((x) => x.a === "trigger" && x.on === "etb" && x.effects.some((e) => e.do === "serafinaEtb"))) {
       const best = Math.max(0, ...g.players[opp].battlefield.map((x) => (isCreatureCard(x.card) ? creatureValue(g, x) : 1.5)));

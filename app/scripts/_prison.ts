@@ -65,7 +65,7 @@ const murder = cards.find((c) => c.type === "インスタント" && JSON.stringi
   ok(g.effectiveCost(0, w, "hand") === "{5}{W}", `白の咎人 モルガナ:Xは対戦相手の手札の枚数(${g.effectiveCost(0, w, "hand")})`);
   const disc = g.players[1].hand[0];
   g.move(disc, "graveyard");
-  ok(g.effectiveCost(0, b, "hand") === "{9}{B}", `黒の咎人 モルガナ:対戦相手が捨てるたびに{1}軽くなる(${g.effectiveCost(0, b, "hand")})`);
+  ok(g.effectiveCost(0, b, "hand") === "{8}{B}", `黒の咎人 モルガナ:対戦相手が捨てるたびに{2}軽くなる(${g.effectiveCost(0, b, "hand")})`);
   // 戦場の黒モルガナ:捨てるたびに1枚引き、クリーチャーに与える
   const g2 = mk(filler(40), filler(40));
   const bm = put(g2, 0, byName("黒の咎人 モルガナ"));
@@ -124,7 +124,7 @@ const murder = cards.find((c) => c.type === "インスタント" && JSON.stringi
 
 // ---------------------------------------------------------------- ネル
 {
-  const vanilla = byName("鎖つきの囚人");
+  const vanilla = byId.get("c002");
   const g = mk([byName("喰災の咎人 ネル"), ...Array.from({ length: 39 }, () => vanilla)], filler(40));
   g.gameStart();
   ok(g.players[0].hospitality === 3, `ネル:ゲーム開始時に虚無の歓待 3(${g.players[0].hospitality})`);
@@ -136,7 +136,7 @@ const murder = cards.find((c) => c.type === "インスタント" && JSON.stringi
     await g.resolveTop();
     await g.flushTriggers();
   }
-  const out = g.players[0].battlefield.filter((o: any) => o.card.name === "鎖つきの囚人");
+  const out = g.players[0].battlefield.filter((o: any) => o.card.name === vanilla.name);
   ok(out.length >= 5 && out.every((o: any) => g.hasKw(o, "速攻") || true), `ネル:効果を持たないクリーチャーを${out.length}体出した`);
   ok(g.players[0].hospitality === undefined || g.players[0].hospitality === 3, `ネル:歓待は得た数ぶん減った(残り${g.players[0].hospitality})`);
 }

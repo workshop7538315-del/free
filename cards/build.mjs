@@ -339,7 +339,7 @@ const DECKS = [
   { id: "op-warden", name: "刑務所:所長の見回り(白)", colors: ["W"], theme: tag("刑務所長"), archetype: "刑務所長",
     core: { op01: 3 } },
   { id: "op-nell", name: "刑務所:喰災の咎人(欠色緑)", colors: ["G"], allowColorless: true, theme: tag("虚無の歓待"), archetype: "虚無の歓待",
-    core: { op11: 3, op12: 3, op14: 2, op15: 4, op16: 4, op17: 2, c002: 4, g008: 3, g018: 2, m025: 2 } },
+    core: { op11: 3, op12: 4, op14: 3, op15: 3, op16: 4, op17: 2, op18: 2, c002: 4, g008: 4, g018: 3, m025: 3 } },
   { id: "op-morgana", name: "刑務所:白と黒の人形(白黒)", colors: ["W", "B"], theme: tag("咎人の人形"), archetype: "咎人の人形",
     core: { op21: 3, op22: 2, op23: 2, op24: 4, ct17: 2, cb70: 3, b022: 3, hz67: 3 } },
   { id: "op-galvas", name: "刑務所:鎧装の咎人(赤)", colors: ["R"], allowColorless: true, theme: tag("鎧装"), archetype: "鎧装",
