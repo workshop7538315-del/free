@@ -1048,6 +1048,7 @@ const TRIGGER_PREFIX = {
   anyEndStep: () => "ターン終了時に、",
   equippedAttacks: () => "これを装備しているクリーチャーが攻撃するたび、",
   hitPlayer: (name) => `${name}がプレイヤーに戦闘ダメージを与えるたび、`,
+  oppDiscard: () => "対戦相手がカードを1枚捨てるたび、",
 };
 
 function staticText(abil, name, card) {
@@ -1292,6 +1293,8 @@ export function cardText(card) {
     kws = [];
   };
   for (const abil of card.abilities) {
+    // 文章を空にした能力は、ほかの能力の文章にまとめて書いてある
+    if (abil.text === "") continue;
     if (abil.a === "kw") {
       kws.push(abil.kw);
       continue;

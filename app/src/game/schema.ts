@@ -343,6 +343,17 @@ export type Effect = Common &
     | { do: "returnSelf" }
     /** 内部:金剛羅刹の紋章で引いたカードを仕分ける */
     | { do: "drawSortCard"; uid: number }
+    /** 第16b弾(オルドレニア刑務所) */
+    | { do: "serafinaEtb" }
+    | { do: "nellEtb"; n: number }
+    | { do: "hospitality"; n: number; buff?: boolean }
+    | { do: "morganaWhiteEtb" }
+    | { do: "morganaBlackEtb"; n: number }
+    | { do: "morganaGrant"; vanish: number }
+    | { do: "pickSpells"; n: number; anyIf?: Cond }
+    | { do: "peekDiscard" }
+    | { do: "galvasFetch" }
+    | { do: "galvasCrush" }
   );
 
 export type TriggerEvent =
@@ -404,7 +415,9 @@ export type TriggerEvent =
   /** このパーマネント(装備品)を装備しているクリーチャーが攻撃するたび(第15弾) */
   | "equippedAttacks"
   /** このクリーチャーがプレイヤーに戦闘ダメージを与えるたび */
-  | "hitPlayer";
+  | "hitPlayer"
+  /** 対戦相手がカードを手札から捨てるたび(1枚ごと。第16b弾) */
+  | "oppDiscard";
 
 export type Genre = "Da" | "Vo" | "Vi";
 /** レッスンが裏返る条件 */
@@ -500,7 +513,7 @@ export type Ability = { text?: string } & (
   /** from: "mana" は紋章(このカードがマナゾーンにあるあいだだけ働く) */
   | { a: "trigger"; on: TriggerEvent; targets?: TargetSpec[]; effects: Effect[]; if?: Cond; filter?: Filter; from?: "mana"; oncePerTurn?: boolean }
   | { a: "static"; st: StaticSpec; if?: Cond; from?: "mana" }
-  | { a: "activated"; cost: ActivatedCost; targets?: TargetSpec[]; effects: Effect[] }
+  | { a: "activated"; cost: ActivatedCost; targets?: TargetSpec[]; effects: Effect[]; oncePerTurn?: boolean }
   /** {T}:マナを加える。produce は選べる候補("any"=好きな色1色) */
   /** sacSelf:このパーマネントを生け贄に捧げてマナを出す(《黄金》) */
   | { a: "mana"; produce: string[]; sacSelf?: boolean }
@@ -523,7 +536,7 @@ export type Ability = { text?: string } & (
   /** 追加払い:唱えるときに追加でこのコストを払ってもよい(払ったら条件 kicked) */
   | { a: "kicker"; cost: string }
   /** 再演:墓地からこのコストで唱えてもよい。その後追放される */
-  | { a: "flashback"; cost: string }
+  | { a: "flashback"; cost: string; if?: Cond }
   /** 循環:このコストを払い、手札から捨てる:カードを1枚引く */
   | { a: "cycling"; cost: string }
   /** 装備:このコストを払って自分のクリーチャーにつける(ソーサリーのタイミング) */
@@ -553,6 +566,18 @@ export type Ability = { text?: string } & (
   | { a: "freeOnIntrigue" }
   | { a: "analyzer"; card: unknown; n: number }
   | { a: "anyNumber"; vaultName: string }
+  /** 第16b弾:{X}は対戦相手の手札の枚数(白の咎人 モルガナ) */
+  | { a: "oppHandX" }
+  /** 手札にあるあいだ、対戦相手がカードを捨てるたびにコストが{1}少なくなる(黒の咎人 モルガナ) */
+  | { a: "discardDiscount" }
+  /** ゲーム開始時に、虚無の歓待 N を得る(1ゲームに1回。喰災の咎人 ネル) */
+  | { a: "nellStart"; n: number }
+  /** 鎧装の咎人 ガルヴァス(秘蔵庫):ゲーム開始時に本体を戦場に出し、部位をライブラリーに生成する */
+  | { a: "galvasCore"; body: unknown; parts: { card: unknown; n: number }[] }
+  /** ガルヴァスの本体(未完成のあいだ、破壊されず、対象にならず、戦場を離れない) */
+  | { a: "galvasBody"; need: number }
+  /** ガルヴァスの部位(墓地か追放領域に置かれるなら、代わりに本体の下に重なる) */
+  | { a: "galvasPart" }
   /** 裏方:プロデュースで、指定のタイプでなくてもこのカードを捨ててよい(第15弾) */
   | { a: "backstage" }
   | { a: "idolLesson"; genre: Genre; need: "creature" | "spell" | "perm"; flip: LessonFlip }

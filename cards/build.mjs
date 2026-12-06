@@ -199,7 +199,7 @@ function buildDeck({ colors, theme, set, generic = false, allowColorless = false
   };
   // 秘蔵庫のカードはメインには入れない
   // 第11弾の英雄と関連カード(hr)は、core で指定したデッキにだけ入れる(自動では足さない)
-  const pool = out.filter((c) => fits(c) && !/^hr\d/.test(c.id) && !c.id.startsWith("sg") && !c.id.startsWith("sh") && !c.id.startsWith("ry") && !c.id.startsWith("eg") && !c.id.startsWith("yk") && !c.id.startsWith("sf") && !c.id.startsWith("ra") && !c.abilities.some((a) => ["releaseSummon", "entrata", "pioneer", "assemble", "evolveOnly", "gem", "curtainCall", "vaultCast", "lesson", "idolLesson", "dragon"].includes(a.a)));
+  const pool = out.filter((c) => fits(c) && !/^hr\d/.test(c.id) && !c.id.startsWith("sg") && !c.id.startsWith("sh") && !c.id.startsWith("ry") && !c.id.startsWith("eg") && !c.id.startsWith("yk") && !c.id.startsWith("sf") && !c.id.startsWith("ra") && !c.id.startsWith("op") && !c.abilities.some((a) => ["releaseSummon", "entrata", "pioneer", "assemble", "evolveOnly", "gem", "curtainCall", "vaultCast", "lesson", "idolLesson", "dragon"].includes(a.a)));
   const inSet = (c) => !!set && c.id.startsWith(set);
   const themed = (c) => inSet(c) || (!!theme && theme(c));
   const score = (c) => {
@@ -266,7 +266,7 @@ function buildDeck({ colors, theme, set, generic = false, allowColorless = false
   let ex = 0;
   for (const [id, n] of Object.entries(extra)) {
     const c = out.find((x) => x.id === id);
-    if (!c || !c.abilities.some((a) => ["releaseSummon", "entrata", "pioneer", "assemble", "evolveOnly", "gem", "curtainCall", "vaultCast", "lesson", "idolLesson", "dragon"].includes(a.a))) throw new Error(`秘蔵庫のカード ${id} がありません`);
+    if (!c || !c.abilities.some((a) => ["releaseSummon", "entrata", "pioneer", "assemble", "evolveOnly", "gem", "curtainCall", "vaultCast", "lesson", "idolLesson", "dragon", "galvasCore"].includes(a.a))) throw new Error(`秘蔵庫のカード ${id} がありません`);
     if (n > 2 && !c.abilities.some((a) => a.a === "anyNumber")) throw new Error(`秘蔵庫の ${id} は2枚まで`);
     deck[id] = Math.min(n, RESTRICTED[id] ?? n);
     ex += n;
@@ -335,6 +335,15 @@ const DECKS = [
   { id: "ra-libra", name: "リメイク:均衡の裁定(白黒)", colors: ["W", "B"], theme: tag("均衡"), archetype: "均衡",
     core: { ra42: 4, ra43: 3, ra44: 4, ra45: 4, ra46: 3, ra47: 2, ra48: 4, ra49: 2, ra50: 3, ra51: 2, ra52: 4 },
     extra: { ra41: 4 } },
+  // 第16b弾(オルドレニア刑務所)
+  { id: "op-warden", name: "刑務所:所長の見回り(白)", colors: ["W"], theme: tag("刑務所長"), archetype: "刑務所長",
+    core: { op01: 3 } },
+  { id: "op-nell", name: "刑務所:喰災の咎人(欠色緑)", colors: ["G"], allowColorless: true, theme: tag("虚無の歓待"), archetype: "虚無の歓待",
+    core: { op11: 3, op12: 3, op14: 2, op15: 4, op16: 4, op17: 2, c002: 4, g008: 3, g018: 2, m025: 2 } },
+  { id: "op-morgana", name: "刑務所:白と黒の人形(白黒)", colors: ["W", "B"], theme: tag("咎人の人形"), archetype: "咎人の人形",
+    core: { op21: 3, op22: 2, op23: 2, op24: 4, ct17: 2, cb70: 3, b022: 3, hz67: 3 } },
+  { id: "op-galvas", name: "刑務所:鎧装の咎人(赤)", colors: ["R"], allowColorless: true, theme: tag("鎧装"), archetype: "鎧装",
+    core: { r006: 3, r009: 3, r012: 3, r018: 3, thr07: 3, tek10: 3, adv12: 3, rk30: 3, cm51: 3, cb35: 3, r007: 2, rk02: 2 }, extra: { op31: 1 } },
   // 第15弾
   { id: "sf-group", name: "Stella Facet:三人のステージ(白青赤)", colors: ["W", "U", "R"], theme: tag("アイドル"), archetype: "アイドル",
     core: { sf07: 2, sf08: 3, sf09: 3, sf12: 3, sf13: 2, sf14: 4, sf15: 2, sf16: 2, sf17: 1, sf18: 3, sf31: 2, sf34: 1, sf36: 3, sf38: 2, sf19: 2, sf33: 2, sf26: 2, sf27: 1 },

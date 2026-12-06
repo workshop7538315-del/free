@@ -74,8 +74,13 @@ export function cardColors(cost: string): Color[] {
   return COLORS.filter((c) => set.has(c));
 }
 
-export function colorCategory(cost: string): ColorCategory {
-  const colors = cardColors(cost);
+/** カードの色(色の指標があればそれ、なければコストから) */
+export function colorsOfCard(c: { cost: string; colorIndicator?: Color[] }): Color[] {
+  return c.colorIndicator ?? cardColors(c.cost);
+}
+
+export function colorCategory(cost: string, indicator?: Color[]): ColorCategory {
+  const colors = indicator ?? cardColors(cost);
   if (colors.length === 0) return "C";
   if (colors.length === 1) return colors[0];
   return "M";

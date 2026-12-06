@@ -82,7 +82,7 @@ export function isFiltering(f: FilterState): boolean {
  * - 多色+色:その色を含む(またはちょうどその色の)多色カード
  */
 function matchColor(card: Card, f: FilterState): boolean {
-  const colors = cardColors(card.cost);
+  const colors = card.colorIndicator ?? cardColors(card.cost);
   if (f.multi) {
     if (colors.length < 2) return false;
     if (f.colors.length === 0) return true;
@@ -91,7 +91,7 @@ function matchColor(card: Card, f: FilterState): boolean {
   }
   if (f.mono && colors.length >= 2) return false;
   if (f.colors.length === 0 && !f.colorless) return true;
-  const cat = colorCategory(card.cost);
+  const cat = colorCategory(card.cost, card.colorIndicator);
   if (cat === "C") return f.colorless;
   if (!f.mono && colors.length >= 2) return colors.some((c) => f.colors.includes(c));
   if (cat === "M") return false;
@@ -157,7 +157,7 @@ export function sortCards(cards: Card[], key: SortKey, packOrder: (id: string) =
     key === "name"
       ? (a: Card, b: Card) => a.name.localeCompare(b.name, "ja") || byCost(a, b)
       : key === "color"
-        ? (a: Card, b: Card) => COLOR_ORDER.indexOf(colorCategory(a.cost)) - COLOR_ORDER.indexOf(colorCategory(b.cost)) || byCost(a, b)
+        ? (a: Card, b: Card) => COLOR_ORDER.indexOf(colorCategory(a.cost, a.colorIndicator)) - COLOR_ORDER.indexOf(colorCategory(b.cost, b.colorIndicator)) || byCost(a, b)
         : (a: Card, b: Card) => packOrder(a.pack ?? "") - packOrder(b.pack ?? "") || byCost(a, b);
   return [...cards].sort(cmp);
 }

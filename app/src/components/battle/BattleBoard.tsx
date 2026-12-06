@@ -583,7 +583,7 @@ function PlayerBar({ g, p, targetable, onClick, onOpen }: { g: Game; p: Player; 
         {p.extra.length > 0 && <span>秘蔵庫 {p.extra.length}</span>}
         {p.blessings.map((b) => (
           <button key={b} type="button" className="applause" title={`加護《${b}》:${BLESSING_TEXT[b] ?? ""}(加護の枠を1つ使う)`} onClick={() => onOpen({ kind: "info", text: `加護《${b}》\n${BLESSING_TEXT[b] ?? ""}\n(加護の枠を1つ使う。カードが場を離れても残る)` })}>
-            加護《{b}》{b === "ミナモの加護" && p.minamoCount !== undefined ? ` 残り${p.minamoCount}` : ""}
+            加護《{b}》{b === "ミナモの加護" && p.minamoCount !== undefined ? ` 残り${p.minamoCount}` : ""}{b === "虚無の歓待" && p.hospitality !== undefined ? ` 残り${p.hospitality}${p.hospitalityBuff ? `(+1/+1カウンター${p.hospitalityBuff})` : ""}` : ""}
           </button>
         ))}
         {Object.entries(p.faith ?? {}).map(([name, n]) => (
@@ -774,7 +774,7 @@ function MiniCard({
   const [enter, onAnimationEnd] = useEnter();
   const lp = useLongPress(onLong ? () => onLong(o) : undefined);
   const dying = mark === "is-dying";
-  const cs = o.tokenColors ?? cardColors(o.card.cost);
+  const cs = o.tokenColors ?? o.card.colorIndicator ?? cardColors(o.card.cost);
   // 枠は background-image に重ねるので、単色でもグラデーションの形にする
   const one = (c: string) => `linear-gradient(var(--mana-${c}), var(--mana-${c}))`;
   const frame = cs.length === 0 ? one("C") : cs.length === 1 ? one(cs[0]) : `linear-gradient(135deg, ${cs.map((c) => `var(--mana-${c})`).join(",")})`;
@@ -825,10 +825,22 @@ function MiniCard({
             ×{o.pile}
           </span>
         )}
-        {onField && (o.under?.length ?? 0) > 0 && (
-          <span className="mini-under" title={`下に${o.under!.length}枚重なっている`}>
-            重{o.under!.length}
+        {onField && (o.timeCounters ?? 0) > 0 && (
+          <span className="mini-under" title={`消失:時間カウンター${o.timeCounters}個(コントローラーのアップキープに1つ減り、なくなると生け贄に捧げる)`}>
+            時{o.timeCounters}
           </span>
+        )}
+        {onField && g.galvasIncomplete(o) ? (
+          <span className="mini-under" title={`ガルヴァスの部位 ${g.galvasProgress(o).n}/${g.galvasProgress(o).need}`}>
+            部位{g.galvasProgress(o).n}/{g.galvasProgress(o).need}
+          </span>
+        ) : (
+          onField &&
+          (o.under?.length ?? 0) > 0 && (
+            <span className="mini-under" title={`下に${o.under!.length}枚重なっている`}>
+              重{o.under!.length}
+            </span>
+          )
         )}
         {creature ? (
           <span className={`mini-pt ${buffed ? "is-buffed" : ""} ${o.damage > 0 ? "is-damaged" : ""}`}>

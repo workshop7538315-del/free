@@ -478,6 +478,22 @@ function scoreCast(g: Game, p: PlayerId, a: Extract<Action, { type: "cast" }>, m
     if (!main && !(oppEnd || (g.step === "attack" && g.active !== p))) return -1;
     let v = 3 + cardCreatureValue(c) * 0.6 + manaValue(c.cost) * 0.3;
     if (abilitiesOf(c).some((x) => x.a === "trigger" && x.on === "etb")) v += 1.5;
+    // 喰災の咎人 ネル:効果を持たないクリーチャーが5枚そろう見込みがなければ、手札が少ないときだけ
+    if (abilitiesOf(c).some((x) => x.a === "trigger" && x.on === "etb" && x.effects.some((e) => e.do === "nellEtb"))) {
+      const me = g.players[p];
+      const vanilla = (x: Obj) => isCreatureCard(x.card) && abilitiesOf(x.card).length === 0;
+      const handV = me.hand.filter(vanilla).length;
+      const expect = handV + (me.library.length ? (5 * me.library.filter(vanilla).length) / me.library.length : 0);
+      if (expect < 4.6 && me.hand.length > 2) return -1;
+      v += expect >= 5 ? 4 : 0;
+    }
+    // オルドレニア刑務所 所長 セラフィナ:追放できるパーマネントがあるときに出す
+    if (abilitiesOf(c).some((x) => x.a === "trigger" && x.on === "etb" && x.effects.some((e) => e.do === "serafinaEtb"))) {
+      const best = Math.max(0, ...g.players[opp].battlefield.map((x) => (isCreatureCard(x.card) ? creatureValue(g, x) : 1.5)));
+      v += best;
+    }
+    // 白の咎人 モルガナ:対戦相手の手札が多いほど強い
+    if (abilitiesOf(c).some((x) => x.a === "oppHandX")) v += g.players[opp].hand.length * 0.8;
     // 「出たとき、任務を進める」は、任務を先に置いてから
     const advancesOnly = abilitiesOf(c).some((x) => x.a === "trigger" && x.on === "etb" && x.effects.every((e) => e.do === "advance"));
     if (advancesOnly && !g.players[p].battlefield.some((x) => questOf(x.card))) v -= 1.2;
@@ -856,6 +872,25 @@ function effectValue(g: Game, p: PlayerId, e: Effect, targets: TargetSpec[], inC
     case "dragonNow": {
       const can = me.extra.some((o) => dragonOf(o.card) && g.dragonBases(p).some((b) => g.canDragon(p, o, b)));
       return can ? 3.5 : 0;
+    }
+    // ---------------------------------------------------------- 第16b弾
+    case "hospitality": {
+      const vs = me.hand.filter((o) => isCreatureCard(o.card) && abilitiesOf(o.card).length === 0).length;
+      return 1.2 + Math.min(vs, (e.n as number) + 1) * 0.8;
+    }
+    case "pickSpells":
+      return 1.6;
+    case "peekDiscard":
+      return them.hand.length ? 1.6 + Math.min(2, them.hand.length) * 0.2 : 0;
+    case "galvasCrush": {
+      const parts = me.battlefield.filter((o) => abilitiesOf(o.card).some((a) => a.a === "galvasPart"));
+      const foes = them.battlefield.filter((o) => !g.hasKw(o, "破壊不能")).map((o) => (isCreatureCard(o.card) ? creatureValue(g, o) : o.token ? 0.4 : 1.5)).sort((a, b) => b - a);
+      const k = Math.min(parts.length, foes.length);
+      if (!k) return 0;
+      const gain = foes.slice(0, k).reduce((s, x) => s + x, 0);
+      const loss = parts.map((o) => creatureValue(g, o)).sort((a, b) => a - b).slice(0, k).reduce((s, x) => s + x, 0);
+      // 部位は本体の下に重なって完成に近づくので、失う価値は小さめに見る
+      return gain - loss * 0.4 + k * 0.3;
     }
   }
   return 0;

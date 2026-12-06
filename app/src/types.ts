@@ -29,6 +29,8 @@ export type Card = {
   song?: string;
   /** 資源トークン:同じ名前のものは場で1つの山に重なる(黄金・札束・予備の歯車・供物の灯) */
   pile?: boolean;
+  /** 色の指標:コストがないカードの色(第16b弾《鎧装の咎人 ガルヴァス》) */
+  colorIndicator?: ("W" | "U" | "B" | "R" | "G")[];
 };
 
 export type Pack = {

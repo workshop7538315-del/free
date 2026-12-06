@@ -125,6 +125,9 @@ export type Obj = {
   quest?: number;
   /** 不死の王墓などで裏向きに戻したターン番号(そのターンはもう発動できない) */
   rearmedTurn?: number;
+  /** 第16b弾:時間カウンター(消失)、黒の咎人 モルガナがこのターンに与えたもの */
+  timeCounters?: number;
+  morganaUsed?: { turn: number; modes: string[] };
 };
 
 export type Player = {
@@ -203,6 +206,10 @@ export type Player = {
   /** ミナモの加護の残りカウントと、出す《銀白の巫女 ミナモ》 */
   minamoCount?: number;
   minamoCard?: Card;
+  /** 第16b弾:虚無の歓待の残りカウントと、《虚無の託宣》で得た+1/+1カウンターの数。ネルのゲーム開始時の能力を使った */
+  hospitality?: number;
+  hospitalityBuff?: number;
+  nellStarted?: boolean;
 };
 
 export type TargetRef =
@@ -251,7 +258,7 @@ export type Action =
 export type Decision =
   | { kind: "action"; options: Action[] }
   | { kind: "target"; prompt: string; spec: TargetSpec; options: TargetRef[]; source: Obj; effects: Effect[]; index: number }
-  | { kind: "yesno"; prompt: string; reason: "may" | "burn" | "kicker" | "lookTop" | "mulligan" | "reclaim" | "blessing" | "learn" | "learnDiscard" | "altCost" | "trap"; obj?: Obj; subject?: Obj }
+  | { kind: "yesno"; prompt: string; reason: "may" | "burn" | "kicker" | "lookTop" | "mulligan" | "reclaim" | "blessing" | "learn" | "learnDiscard" | "altCost" | "trap" | "ward"; obj?: Obj; subject?: Obj }
   | { kind: "number"; prompt: string; min: number; max: number; reason?: "x" | "burn"; obj?: Obj }
   | { kind: "chooseCards"; prompt: string; options: number[]; count: number; reason: "discard" | "burn" | "reclaim" | "erode" | "sacrifice" | "bottom" | "tutor" | "sacCost" | "veil" | "pioneerBase" | "heist" | "muster" | "dig" | "shatter" | "tuck" | "rotate" | "dragon" | "dragonBase" | "altTap" | "manaToGrave" | "underToVault" | "underToHand" | "quest" | "setTrap" | "regrow" | "seek" | "foxCover" | "lesson" | "produceDiscard" | "legend" | "pick" }
   | { kind: "attackers"; options: number[] }
@@ -313,7 +320,7 @@ export const dragonOf = (c: Card) => abilitiesOf(c).find((a) => a.a === "dragon"
 /** 龍生九子の名前(睚眦の「9種がそろう」) */
 export const NINE_SONS = ["贔屓", "螭吻", "蒲牢", "狴犴", "饕餮", "覇下", "睚眦", "狻猊", "椒図"];
 export const isExtraCard = (c: Card) =>
-  abilitiesOf(c).some((a) => a.a === "dragon" || a.a === "releaseSummon" || a.a === "entrata" || a.a === "pioneer" || a.a === "assemble" || a.a === "evolveOnly" || a.a === "gem" || a.a === "curtainCall" || a.a === "vaultCast" || a.a === "lesson" || a.a === "idolLesson");
+  abilitiesOf(c).some((a) => a.a === "dragon" || a.a === "releaseSummon" || a.a === "entrata" || a.a === "pioneer" || a.a === "assemble" || a.a === "evolveOnly" || a.a === "gem" || a.a === "curtainCall" || a.a === "vaultCast" || a.a === "lesson" || a.a === "idolLesson" || a.a === "galvasCore");
 export const curtainOf = (c: Card) => abilitiesOf(c).find((a) => a.a === "curtainCall") as Extract<Ability, { a: "curtainCall" }> | undefined;
 export const pioneerOf = (c: Card) => abilitiesOf(c).find((a) => a.a === "pioneer") as Extract<Ability, { a: "pioneer" }> | undefined;
 export const assembleOf = (c: Card) => abilitiesOf(c).find((a) => a.a === "assemble") as Extract<Ability, { a: "assemble" }> | undefined;
@@ -330,6 +337,8 @@ export const entrataOf = (c: Card) => abilitiesOf(c).find((a) => a.a === "entrat
 export const BLESSING_SLOTS = 5;
 /** 第14弾 */
 export const BLESSING_MINAMO = "ミナモの加護";
+/** 第16b弾:喰災の咎人 ネル */
+export const BLESSING_HOSPITALITY = "虚無の歓待";
 export const hyakkiOf = (c: Card) => abilitiesOf(c).find((a) => a.a === "hyakki") as Extract<Ability, { a: "hyakki" }> | undefined;
 export const isLegendary = (c: Card) => c.type.includes("伝説");
 export const idolLessonOf = (c: Card) => abilitiesOf(c).find((a) => a.a === "idolLesson") as Extract<Ability, { a: "idolLesson" }> | undefined;
@@ -361,6 +370,7 @@ export const BLESSING_TEXT: Record<string, string> = {
   死者の書: "あなたのターンの終了時、表向きの罠が3つ以上あるならカードを1枚引く。",
   呪われた財宝: "あなたが罠を発動するたび、対戦相手は1点失い、あなたは1点のライフを得る。",
   ミナモの加護: "あなたが狐火をインスタントとして使うたびにカウントが1減る。0になったら、この加護を破壊し、《銀白の巫女 ミナモ》を1枚生成して速攻を与えて戦場に出す。",
+  虚無の歓待: "効果を持たないクリーチャー(トークンを含む)があなたのコントロールで戦場に出るたび、カウントが1減り、あなたはカードを1枚引き、そのクリーチャーは速攻を得る。0になったら、この加護はなくなる。",
   不死の王墓: "(ファラオの呪いが得る能力)罠を発動したあと、ファラオの呪いを2消費すれば、裏向きのままにしてよい(次のターンから、また発動できる)。",
 };
 /** 行動で溜まる喝采の、1ターンの上限 */
@@ -624,6 +634,18 @@ export class Game {
       this.addLog(`${o.card.name}は戦場を離れなかった`, o.controller);
       return;
     }
+    // 第16b弾:未完成のガルヴァスは戦場を離れない。部位は墓地や追放領域の代わりに本体の下に重なる
+    if (to !== "battlefield" && o.zone === "battlefield" && this.galvasIncomplete(o)) {
+      this.addLog(`${o.card.name}は戦場を離れなかった`, o.controller);
+      return;
+    }
+    if ((to === "graveyard" || to === "exile") && abilityOf(o.card, "galvasPart")) {
+      const body = this.galvasBodyOf(o.owner);
+      if (body) {
+        this.partUnder(o, body);
+        return;
+      }
+    }
     // 山になった資源トークンは、1つだけ場を離れる(まとめて離れるときを除く)
     if (o.zone === "battlefield" && to !== "battlefield" && (o.pile ?? 1) > 1 && !this.wholePile) {
       o.pile = (o.pile ?? 1) - 1 > 1 ? (o.pile ?? 1) - 1 : undefined;
@@ -667,6 +689,8 @@ export class Game {
     }
     if (o.zone === "stack") this.stack = this.stack.filter((s) => s.obj !== o);
     const wasBattlefield = o.zone === "battlefield";
+    // 第16b弾:セラフィナが(自分の効果以外で)戦場を離れたら、追放していたカードを戻す
+    if (wasBattlefield && to !== "battlefield" && this.sealed.has(o.uid) && this.selfExiling !== o.uid && this.curCtl !== o.controller) this.pendingReturns.push(o.uid);
     if (carried.length) {
       // 上のカードが秘蔵庫に戻るときは、下のカードは墓地へ(ほかの行き先なら同じ所へ)
       const dest: Zone = to === "extra" || (isExtraCard(o.card) && !abilityOf(o.card, "vaultCast") && to !== "mana" && to !== "stack") ? "graveyard" : to === "stack" ? "graveyard" : to;
@@ -770,6 +794,11 @@ export class Game {
           for (const src of this.sources(o.owner))
             for (const ab of this.activeAbilities(src))
               if (ab.a === "trigger" && ab.on === "discard" && matchFilter(o.card, ab.filter)) this.pendingTriggers.push({ obj: src, ability: ab, controller: o.owner });
+          // 「対戦相手がカードを捨てるたび」と、手札で軽くなるカード(第16b弾 モルガナ)
+          const foe = this.other(o.owner);
+          for (const src of this.sources(foe))
+            for (const ab of this.activeAbilities(src)) if (ab.a === "trigger" && ab.on === "oppDiscard") this.pendingTriggers.push({ obj: src, ability: ab, controller: foe });
+          for (const h of this.players[foe].hand) if (abilityOf(h.card, "discardDiscount")) h.handDiscount = (h.handDiscount ?? 0) + 1;
         }
         break;
       case "library":
@@ -788,7 +817,7 @@ export class Game {
   }
 
   colorsOf(o: Obj): Color[] {
-    return o.tokenColors ?? cardColors(o.card.cost);
+    return o.tokenColors ?? o.card.colorIndicator ?? cardColors(o.card.cost);
   }
 
   // ------------------------------------------------------------ 条件・性質
@@ -996,6 +1025,8 @@ export class Game {
     // 下に重ねたカードの陰謀を得る(仮面の刺客 ロザリンド)
     if (o.zone === "battlefield" && abilityOf(o.card, "inheritIntrigue") && o.under?.length)
       own = [...own, ...o.under.flatMap((u) => abilitiesOf(u.card).filter((a) => a.a === "trigger" && a.on === "anyEndStep" && a.if === "intrigue"))];
+    // 完成したガルヴァスは、下のアーティファクトの能力を得る(第16b弾)
+    if (abilityOf(o.card, "galvasCore")) own = [...own, ...this.galvasGains(o)];
     // 下に重なったアイドルの面の能力も加わる(第15弾)
     if (o.idolStack?.length) return [...own, ...o.idolStack.flatMap((c) => abilitiesOf(c).filter((a) => !isCrestAbility(a) && a.a !== "kw"))];
     return own;
@@ -1067,6 +1098,7 @@ export class Game {
   keywords(o: Obj): Set<string> {
     const set = new Set<string>();
     for (const a of abilitiesOf(o.card)) if (a.a === "kw") set.add(a.kw);
+    for (const a of this.galvasGains(o)) if (a.a === "kw") set.add(a.kw);
     for (const m of this.allMods(o)) for (const k of m.kw) set.add(k);
     return set;
   }
@@ -1153,6 +1185,7 @@ export class Game {
   }
 
   private targetable(o: Obj, by: PlayerId): boolean {
+    if (this.galvasIncomplete(o)) return false;
     return !(o.controller !== by && this.hasKw(o, "呪禁"));
   }
 
@@ -1388,7 +1421,7 @@ export class Game {
       cost = rel.cost;
     } else if (from === "graveyard") {
       const fb = abilityOf(c, "flashback");
-      if (!fb) return null;
+      if (!fb || (fb.if && !this.cond(fb.if, p))) return null;
       cost = fb.cost;
     } else if (from === "extra") {
       // 大喝采(喝采の累計)を満たすと、座長を秘蔵庫からコストを少なくして唱えられる
@@ -1412,6 +1445,11 @@ export class Game {
     // 信仰が溜まると、コストが変わる(均衡の裁定者 リーヴラ)
     const fc = abilityOf(c, "faithCost");
     if (fc && (this.players[p].faith?.[fc.faith] ?? 0) >= fc.n) cost = fc.cost;
+    // {X}は対戦相手の手札の枚数(白の咎人 モルガナ)
+    if (abilityOf(c, "oppHandX")) {
+      const n = this.players[this.other(p)].hand.length;
+      cost = cost.replace("{X}", n > 0 ? `{${n}}` : "");
+    }
     let discount = from === "hand" ? (o.handDiscount ?? 0) : 0;
     // 刺客:手札にあるあいだ、蓄積した数だけコストが少なくなる
     if (from === "hand" && (abilityOf(c, "assassin") || o.grantedAssassin)) discount += o.assassin ?? 0;
@@ -1469,6 +1507,7 @@ export class Game {
   canActivate(p: PlayerId, o: Obj, index: number): boolean {
     const a = abilitiesOf(o.card)[index];
     if (!a || a.a !== "activated" || o.zone !== "battlefield" || o.controller !== p) return false;
+    if (a.oncePerTurn && this.onceUsed.has(`act:${o.uid}:${index}`)) return false;
     if (a.cost.tap && (o.tapped || (isCreatureCard(o.card) && o.sick))) return false;
     if (a.cost.sac && this.sacOptions(p, a.cost).length === 0) return false;
     if (a.cost.life && this.players[p].life <= a.cost.life) return false;
@@ -1630,6 +1669,178 @@ export class Game {
         }
       }
     }
+  }
+
+  // ------------------------------------------------------------ 第16b弾(オルドレニア刑務所)
+  /** 未完成のガルヴァス(本体) */
+  galvasIncomplete(o: Obj): boolean {
+    return o.zone === "battlefield" && !!abilityOf(o.card, "galvasBody");
+  }
+
+  galvasBodyOf(p: PlayerId): Obj | undefined {
+    return this.players[p].battlefield.find((o) => abilityOf(o.card, "galvasBody"));
+  }
+
+  /** 本体の下に重なっている部位の数と、完成に必要な数 */
+  galvasProgress(o: Obj): { n: number; need: number } {
+    const b = abilityOf(o.card, "galvasBody");
+    return { n: (o.under ?? []).filter((u) => abilityOf(u.card, "galvasPart")).length, need: b?.need ?? 15 };
+  }
+
+  /** 部位を本体の下に重ねる */
+  private partUnder(o: Obj, body: Obj) {
+    const wasBf = o.zone === "battlefield";
+    const arr = this.zoneArray(o);
+    if (arr) {
+      const i = arr.indexOf(o);
+      if (i >= 0) arr.splice(i, 1);
+    }
+    if (o.zone === "stack") this.stack = this.stack.filter((s) => s.obj !== o);
+    if (wasBf && isCreatureCard(o.card)) this.noteLost(o.controller);
+    if (wasBf) for (const q of this.players) for (const e of q.battlefield) if (e.attachedTo === o.uid && isEquipment(e.card)) e.attachedTo = null;
+    o.zone = "under";
+    o.tapped = false;
+    o.sick = false;
+    o.damage = 0;
+    o.counters = 0;
+    o.temp = [];
+    o.perm = [];
+    o.attachedTo = null;
+    o.timeCounters = undefined;
+    o.controller = o.owner;
+    body.under = [...(body.under ?? []), o];
+    const { n, need } = this.galvasProgress(body);
+    this.addLog(`${o.card.name}が${body.card.name}の下に重なった(部位 ${n}/${need})`, body.controller);
+    if (n >= need) this.galvasPending.add(body);
+  }
+
+  /** 部位がすべてそろったガルヴァスが完成する */
+  private async completeGalvas() {
+    if (!this.galvasPending.size) return;
+    for (const body of [...this.galvasPending]) {
+      this.galvasPending.delete(body);
+      if (body.zone !== "battlefield" || !this.galvasIncomplete(body)) continue;
+      const p = body.controller;
+      const pl = this.players[p];
+      const core = pl.extra.find((o) => abilityOf(o.card, "galvasCore"));
+      if (!core) continue;
+      pl.extra.splice(pl.extra.indexOf(core), 1);
+      core.zone = "limbo";
+      body.card = core.card;
+      body.sick = false;
+      this.addLog(`部位がすべてそろい、《${body.card.name}》が完成した`, p);
+      // ほかのアーティファクトをすべて破壊する(手札・ライブラリー・戦場。効果は働かない)
+      const before = this.pendingTriggers.length;
+      const gone: Obj[] = [];
+      for (const q of this.players)
+        for (const zone of [q.hand, q.library, q.battlefield])
+          for (const o of [...zone])
+            if (o !== body && o.card.type.includes("アーティファクト")) {
+              gone.push(o);
+              this.move(o, "graveyard");
+            }
+      this.pendingTriggers = [...this.pendingTriggers.slice(0, before), ...this.pendingTriggers.slice(before).filter((t) => !gone.includes(t.obj))];
+      // お互いの墓地のアーティファクトをすべて吸収する
+      let absorbed = 0;
+      for (const q of this.players)
+        for (const o of [...q.graveyard])
+          if (o.card.type.includes("アーティファクト")) {
+            q.graveyard.splice(q.graveyard.indexOf(o), 1);
+            o.zone = "under";
+            o.controller = o.owner;
+            body.under = [...(body.under ?? []), o];
+            absorbed++;
+          }
+      this.addLog(`${body.card.name}:アーティファクト${gone.length}つを破壊し、墓地のアーティファクト${absorbed}枚を吸収した(${this.power(body)}/${this.toughness(body)})`, p);
+      // 下のアーティファクトの「戦場に出たとき」が1回ずつ働く
+      for (const u of body.under ?? [])
+        for (const ab of abilitiesOf(u.card)) if (ab.a === "trigger" && ab.on === "etb") this.pendingTriggers.push({ obj: body, ability: ab, controller: p });
+      this.checkState();
+    }
+  }
+
+  /** 完成したガルヴァスが、下のアーティファクトから得る能力(「戦場に出たとき」以外) */
+  private galvasGains(o: Obj): Ability[] {
+    if (o.zone !== "battlefield" || !abilityOf(o.card, "galvasCore") || !o.under?.length) return [];
+    return o.under.filter((u) => u.card.type.includes("アーティファクト")).flatMap((u) => abilitiesOf(u.card).filter((a) => !(a.a === "trigger" && a.on === "etb") && !isCrestAbility(a) && a.a !== "galvasPart"));
+  }
+
+  /** 虚無の歓待を n 得る(すでにあれば増える。加護の枠が空いていなければ何もしない) */
+  private gainHospitality(p: PlayerId, n: number, buff = false) {
+    const pl = this.players[p];
+    if (pl.blessings.includes(BLESSING_HOSPITALITY)) pl.hospitality = (pl.hospitality ?? 0) + n;
+    else if (this.gainBlessing(p, BLESSING_HOSPITALITY)) {
+      pl.hospitality = n;
+      pl.hospitalityBuff = 0;
+    } else {
+      this.addLog(`加護の枠が空いていないので、虚無の歓待を得られなかった`, p);
+      return;
+    }
+    if (buff) pl.hospitalityBuff = (pl.hospitalityBuff ?? 0) + 1;
+    this.addLog(`虚無の歓待:残り${pl.hospitality}${pl.hospitalityBuff ? `(+1/+1カウンター${pl.hospitalityBuff}個)` : ""}`, p);
+  }
+
+  /** 効果を持たないクリーチャー(バニラ。トークンを含む) */
+  isVanilla(o: Obj): boolean {
+    return isCreatureCard(o.card) && abilitiesOf(o.card).length === 0;
+  }
+
+  private hospitalityEnter(o: Obj) {
+    const p = o.controller;
+    const pl = this.players[p];
+    if (!(pl.hospitality ?? 0) || !pl.blessings.includes(BLESSING_HOSPITALITY) || !this.isVanilla(o)) return;
+    pl.hospitality = (pl.hospitality ?? 0) - 1;
+    o.perm.push({ p: 0, t: 0, kw: ["速攻"] });
+    if (pl.hospitalityBuff) o.counters += pl.hospitalityBuff;
+    this.addLog(`虚無の歓待:${o.card.name}は速攻を得た${pl.hospitalityBuff ? `(+1/+1カウンター${pl.hospitalityBuff}個)` : ""}。カードを1枚引く(残り${pl.hospitality})`, p);
+    this.draw(p, 1);
+    if (pl.hospitality <= 0) {
+      pl.blessings = pl.blessings.filter((b) => b !== BLESSING_HOSPITALITY);
+      pl.hospitality = undefined;
+      pl.hospitalityBuff = undefined;
+      this.addLog("虚無の歓待がなくなった", p);
+    }
+  }
+
+  /** セラフィナが戦場を離れたとき、追放していたカードを対戦相手の戦場に戻す */
+  private processReturns() {
+    while (this.pendingReturns.length) {
+      const uid = this.pendingReturns.shift()!;
+      const rec = this.sealed.get(uid);
+      if (!rec) continue;
+      this.sealed.delete(uid);
+      const back = rec.cards.filter((c) => c.zone === "exile");
+      for (const c of back) this.enterBattlefield(c, c.owner);
+      if (back.length) this.addLog(`セラフィナが戦場を離れ、追放されていた${back.map((c) => c.card.name).join("、")}が戻った`, this.other(rec.controller));
+    }
+  }
+
+  /** 護法:対戦相手の護法を持つパーマネントを対象にしているなら、手札を1枚捨てなければ打ち消される */
+  private async wardCounters(item: StackItem): Promise<boolean> {
+    const p = item.controller;
+    const seen = new Set<number>();
+    for (const t of item.targets) {
+      if (t.kind !== "obj" || seen.has(t.uid)) continue;
+      seen.add(t.uid);
+      const o = this.find(t.uid);
+      if (!o || o.zone !== "battlefield" || o.controller === p || !this.hasKw(o, "護法")) continue;
+      const hand = this.players[p].hand;
+      const pay = hand.length > 0 && (await this.askYesNo(p, `護法:${o.card.name}を対象にしています。手札を1枚捨てますか?(捨てなければ${item.obj.card.name}は打ち消される)`, "ward", item.obj, o));
+      if (pay) {
+        const [d] = await this.askCards(p, "護法:捨てるカードを1枚選んでください", hand, 1, "discard");
+        if (d) {
+          this.move(d, "graveyard");
+          this.addLog(`護法:${d.card.name}を捨てた`, p);
+          continue;
+        }
+      }
+      this.addLog(`護法:${item.obj.card.name}は打ち消された`, p);
+      this.stack.pop();
+      if (item.kind === "spell" && item.obj.zone === "stack") this.move(item.obj, item.flashback ? "exile" : "graveyard");
+      this.checkState();
+      return true;
+    }
+    return false;
   }
 
   // ------------------------------------------------------------ 第16a弾
@@ -2073,6 +2284,7 @@ export class Game {
       x = max === 0 ? 0 : await this.ask<number>(p, { kind: "number", prompt: `${c.name}:Xの値を決めてください`, min: 0, max });
       x = Math.max(0, Math.min(max, Math.floor(x)));
     }
+    if (abilityOf(c, "oppHandX")) x = this.players[this.other(p)].hand.length;
     let sp = spellAbility(c);
     // モード呪文:使えるモードから1つ選ぶ
     if (sp?.modes) {
@@ -2187,6 +2399,7 @@ export class Game {
       }
     }
     this.usedCards.add(o.card.id);
+    if (a.oncePerTurn) this.onceUsed.add(`act:${o.uid}:${index}`);
     // 生け贄に捧げるだけの起動型能力(効果は「生け贄に捧げられたとき」の誘発で起きる)
     if (!a.effects.length) return;
     this.stack.push({ id: this.stackId++, kind: "activated", obj: o, controller: p, ability: a, targets, burned: false, burnCount: 0, kicked: false, dashed: false, flashback: false, x: 0 });
@@ -2212,7 +2425,11 @@ export class Game {
         // 新しいものを先に並べる(CPUは新しいほうを残す)
         const opts = [...list].reverse();
         const [keep] = await this.askCards(i as PlayerId, `伝説:${name}は1つしか置けません。残すものを選んでください`, opts, 1, "legend");
+        // 自分で選んで墓地に置く(対戦相手によって離れたのではない)
+        const prev = this.curCtl;
+        this.curCtl = i as PlayerId;
         for (const o of list) if (o !== (keep ?? opts[0])) this.move(o, "graveyard");
+        this.curCtl = prev;
         this.addLog(`伝説:${name}を1つ残し、ほかを墓地に置いた`, i as PlayerId);
       }
     }
@@ -2220,6 +2437,7 @@ export class Game {
   }
 
   private async flushTriggers() {
+    await this.completeGalvas();
     await this.resolveLegends();
     await this.processTrapEvents();
     while (this.pendingTriggers.length || this.trapEvents.length) {
@@ -2267,6 +2485,7 @@ export class Game {
   private async resolveTop() {
     const item = this.stack[this.stack.length - 1];
     if (!item) return;
+    if (item.targets.length && (await this.wardCounters(item))) return;
     const c = item.obj.card;
     if (item.kind === "spell") {
       this.stack.pop();
@@ -2342,6 +2561,7 @@ export class Game {
     if (this.mergePile(o)) return;
     if (isHero(o.card)) this.players[o.controller].heroes.add(o.card.name);
     if (isCreatureCard(o.card)) this.pushTrapEvent("oppEnter", this.other(o.controller), o.uid);
+    this.hospitalityEnter(o);
     this.queueTriggers("etb", [o]);
     for (const src of this.sources(o.controller)) {
       if (src === o) continue;
@@ -2364,6 +2584,12 @@ export class Game {
   /** チャージ時の能力を解決している最中か(その能力でマナゾーンに置かれたカードのチャージ時は誘発しない) */
   /** このターンに使った「1ターンに1回」の誘発 */
   private onceUsed = new Set<string>();
+  /** 第16b弾:セラフィナが追放したカード(セラフィナの uid ごと)、効果を解決しているプレイヤー、戻すもの、完成するガルヴァス */
+  private sealed = new Map<number, { controller: PlayerId; returnTurn: number; cards: Obj[] }>();
+  private curCtl: PlayerId | undefined;
+  private selfExiling: number | undefined;
+  private pendingReturns: number[] = [];
+  private galvasPending = new Set<Obj>();
 
   private inChargeTrigger = false;
 
@@ -2390,7 +2616,13 @@ export class Game {
       return;
     }
     if (ab.a === "trigger" && ab.if && !this.cond(ab.if, item.controller, item.burned, item.kicked, item.obj)) return;
-    await this.runEffects(ab.effects, { item, legal });
+    const prevCtl = this.curCtl;
+    this.curCtl = item.controller;
+    try {
+      await this.runEffects(ab.effects, { item, legal });
+    } finally {
+      this.curCtl = prevCtl;
+    }
   }
 
   private amount(n: Amount, ctx: Ctx): number {
@@ -2965,7 +3197,7 @@ export class Game {
     const tragic = wasCreature && !o.token && this.colorsOf(o).some((x) => x === "B" || x === "R");
     this.move(o, "graveyard");
     if (wasCreature) this.diedThisTurn++;
-    this.addLog(`${o.card.name}が墓地に置かれた`, controller);
+    if ((o.zone as Zone) !== "under") this.addLog(`${o.card.name}が墓地に置かれた`, controller);
     if (tragic) this.gainApplause(controller, "悲劇", 1, true);
     if (wasCreature) {
       for (const ab of dyingAbilities) if (ab.a === "trigger" && ab.on === "dies") this.pendingTriggers.push({ obj: o, ability: ab, controller });
@@ -3844,6 +4076,150 @@ export class Game {
         }
         break;
       }
+      // ---------------------------------------------------------- 第16b弾(オルドレニア刑務所)
+      case "serafinaEtb": {
+        // 対戦相手のパーマネント1つと、このカードを追放する。次のターンの終了時に、このカードは戻る
+        const worth = (o: Obj) => manaValue(o.card.cost) + (isCreatureCard(o.card) ? this.power(o) + this.toughness(o) : 0) + (o.token ? -2 : 0);
+        const opts = this.players[opp].battlefield.filter((o) => this.targetable(o, p)).sort((a, b) => worth(b) - worth(a));
+        if (!opts.length) {
+          if (src.zone === "battlefield") src.perm.push({ p: 0, t: 0, kw: ["飛行", "速攻"] });
+          this.addLog(`${src.card.name}:対戦相手のパーマネントがないので、飛行と速攻を得た`, p);
+          break;
+        }
+        const [t] = await this.askCards(p, `${src.card.name}:追放する対戦相手のパーマネントを選んでください`, opts, 1, "pick");
+        if (!t) break;
+        const rec = this.sealed.get(src.uid) ?? { controller: p, returnTurn: 0, cards: [] };
+        this.move(t, "exile");
+        if (t.zone === "exile") rec.cards.push(t);
+        this.addLog(`${src.card.name}:${t.card.name}を追放した`, p);
+        if (src.zone === "battlefield") {
+          this.selfExiling = src.uid;
+          this.move(src, "exile");
+          this.selfExiling = undefined;
+          rec.controller = p;
+          rec.returnTurn = this.turn + 1;
+          this.addLog(`${src.card.name}も追放された(次のターンの終了時に戻る)`, p);
+        }
+        this.sealed.set(src.uid, rec);
+        break;
+      }
+      case "nellEtb": {
+        this.draw(p, e.n);
+        const vs = pl.hand.filter((o) => this.isVanilla(o));
+        this.addLog(`${src.card.name}:効果を持たないクリーチャー・カードを${vs.length}枚公開した${vs.length ? `(${vs.map((o) => o.card.name).join("、")})` : ""}`, p);
+        if (vs.length >= 5) {
+          this.gainHospitality(p, vs.length);
+          for (const o of vs) this.enterBattlefield(o, p);
+        } else {
+          for (const o of [...pl.hand]) this.move(o, "library");
+          this.shuffle(pl.library);
+          this.addLog(`${src.card.name}:5枚に届かず、手札をすべてライブラリーに加えて切り直した`, p);
+        }
+        break;
+      }
+      case "hospitality":
+        this.gainHospitality(p, e.n, !!e.buff);
+        break;
+      case "morganaWhiteEtb": {
+        const n = Math.max(0, src.x ?? 0);
+        const h = this.players[opp].hand;
+        if (!n || !h.length) break;
+        const picked = await this.askCards(opp, `${src.card.name}:捨てるカードを${Math.min(n, h.length)}枚選んでください`, h, Math.min(n, h.length), "discard");
+        for (const o of picked) {
+          this.move(o, "graveyard");
+          this.addLog(`${o.card.name}を捨てた`, opp);
+        }
+        break;
+      }
+      case "morganaBlackEtb": {
+        const n = Math.max(0, e.n - this.players[opp].hand.length);
+        const gy = pl.graveyard.filter((o) => isInstantCard(o.card) || isSorceryCard(o.card)).sort((a, b) => manaValue(b.card.cost) - manaValue(a.card.cost));
+        if (!n || !gy.length) break;
+        const picked = await this.askCards(p, `${src.card.name}:手札に戻すインスタントかソーサリーを${Math.min(n, gy.length)}枚選んでください`, gy, Math.min(n, gy.length), "regrow");
+        for (const o of picked) this.move(o, "hand");
+        this.addLog(`${src.card.name}:${picked.map((o) => o.card.name).join("、")}を手札に戻した`, p);
+        break;
+      }
+      case "morganaGrant": {
+        // 絆魂・護法・警戒・消失から、このターンにまだ選んでいないものを1つ選び、クリーチャー1体に与える
+        if (src.morganaUsed?.turn !== this.turn) src.morganaUsed = { turn: this.turn, modes: [] };
+        const all = this.creatures(p).length + this.creatures(opp).length;
+        if (!all) break;
+        const MODES: { label: string; kw: string; effects: Effect[]; targets: TargetSpec[] }[] = [
+          { label: "絆魂", kw: "絆魂", effects: [{ do: "pump", tg: 0, p: 1, t: 0, kw: ["絆魂"] } as Effect], targets: [{ t: "creature", who: "you" }] },
+          { label: "護法", kw: "護法", effects: [{ do: "pump", tg: 0, p: 1, t: 1 } as Effect], targets: [{ t: "creature", who: "you" }] },
+          { label: "警戒", kw: "警戒", effects: [{ do: "pump", tg: 0, p: 0, t: 1, kw: ["警戒"] } as Effect], targets: [{ t: "creature", who: "you" }] },
+          { label: `消失 ${e.vanish}`, kw: "消失", effects: [{ do: "destroy", tg: 0 } as Effect], targets: [{ t: "creature", who: "opp" }] },
+        ];
+        const usable = MODES.filter((m) => !src.morganaUsed!.modes.includes(m.kw));
+        if (!usable.length) break;
+        const idx = usable.length === 1 ? 0 : await this.ask<number>(p, { kind: "mode", prompt: `${src.card.name}:クリーチャーに与えるものを選んでください`, options: usable.map((m) => m.label), source: src, modes: usable.map((m) => ({ label: m.label, effects: m.effects, targets: m.targets })) });
+        const mode = usable[Math.max(0, Math.min(usable.length - 1, Math.floor(idx ?? 0)))];
+        src.morganaUsed.modes.push(mode.kw);
+        const mine = this.creatures(p).sort((a, b) => this.power(b) - this.power(a));
+        const theirs = this.creatures(opp).sort((a, b) => manaValue(b.card.cost) + this.power(b) - manaValue(a.card.cost) - this.power(a));
+        const opts = mode.kw === "消失" ? [...theirs, ...mine] : [...mine, ...theirs];
+        const [t] = await this.askCards(p, `${src.card.name}:${mode.label}を与えるクリーチャーを選んでください`, opts, 1, "pick");
+        if (!t) break;
+        if (mode.kw === "消失") {
+          t.timeCounters = (t.timeCounters ?? 0) + e.vanish;
+          if (!this.hasKw(t, "消失")) t.perm.push({ p: 0, t: 0, kw: ["消失"] });
+          this.addLog(`${src.card.name}:${t.card.name}は消失を得た(時間カウンター${t.timeCounters})`, p);
+        } else {
+          t.perm.push({ p: 0, t: 0, kw: [mode.kw] });
+          this.addLog(`${src.card.name}:${t.card.name}は${mode.kw}を得た`, p);
+        }
+        break;
+      }
+      case "pickSpells": {
+        // ライブラリーの上から n 枚を見て、インスタントかソーサリー1枚(条件を満たせば好きな数)を手札に加え、残りを切り直す
+        const top = pl.library.slice(0, e.n);
+        const sp = top.filter((o) => isInstantCard(o.card) || isSorceryCard(o.card));
+        const any = !!e.anyIf && this.cond(e.anyIf, p);
+        const picked = any ? sp : await this.askCards(p, `${src.card.name}:手札に加えるカードを選んでください`, sp, Math.min(1, sp.length), "pick");
+        for (const o of picked) this.move(o, "hand");
+        this.addLog(`${src.card.name}:${top.length}枚を見て${picked.length ? `${picked.map((o) => o.card.name).join("、")}を手札に加えた` : "何も手札に加えなかった"}`, p);
+        this.shuffle(pl.library);
+        break;
+      }
+      case "peekDiscard": {
+        const h = this.players[opp].hand;
+        this.addLog(`${src.card.name}:対戦相手の手札を見た(${h.map((o) => o.card.name).join("、") || "なし"})`, p);
+        if (!h.length) break;
+        const sorted = [...h].sort((a, b) => manaValue(b.card.cost) - manaValue(a.card.cost));
+        const [o] = await this.askCards(p, `${src.card.name}:対戦相手が捨てるカードを選んでください`, sorted, 1, "pick");
+        if (o) {
+          this.move(o, "graveyard");
+          this.addLog(`${o.card.name}を捨てさせた`, p);
+        }
+        break;
+      }
+      case "galvasFetch": {
+        const parts = pl.library.filter((o) => abilityOf(o.card, "galvasPart"));
+        if (!parts.length) break;
+        const o = parts[Math.floor(this.rng() * parts.length)];
+        this.move(o, "hand");
+        this.addLog(`${src.card.name}:ライブラリーから《${o.card.name}》を手札に加えた`, p);
+        break;
+      }
+      case "galvasCrush": {
+        // 自分の部位を好きな数だけ破壊し(本体の下に重なる)、その数まで対戦相手のパーマネントを破壊する
+        const parts = pl.battlefield.filter((o) => abilityOf(o.card, "galvasPart")).sort((a, b) => manaValue(a.card.cost) - manaValue(b.card.cost));
+        const worth = (o: Obj) => manaValue(o.card.cost) + (isCreatureCard(o.card) ? this.power(o) + this.toughness(o) : 0) + (o.token ? -2 : 0);
+        const foes = this.players[opp].battlefield.filter((o) => !this.hasKw(o, "破壊不能")).sort((a, b) => worth(b) - worth(a));
+        const max = Math.min(parts.length, foes.length);
+        if (!max) break;
+        const k = Math.max(0, Math.min(max, Math.floor((await this.ask<number>(p, { kind: "number", prompt: `${src.card.name}:破壊する部位の数を決めてください(その数まで対戦相手のパーマネントを破壊する)`, min: 0, max })) ?? 0)));
+        if (!k) break;
+        const mine = await this.askCards(p, `破壊する部位を${k}つ選んでください`, parts, k, "pick");
+        for (const o of mine) this.destroy(o);
+        this.checkState();
+        const left = foes.filter((o) => o.zone === "battlefield");
+        const theirs = await this.askCards(p, `破壊する対戦相手のパーマネントを${Math.min(k, left.length)}つ選んでください`, left, Math.min(k, left.length), "pick");
+        for (const o of theirs) this.destroy(o);
+        this.addLog(`${src.card.name}:部位${mine.length}つを破壊し、${theirs.map((o) => o.card.name).join("、")}を破壊した`, p);
+        break;
+      }
       case "violettaEtb": {
         // 自身のパワーXだけ、自身と相手の全クリーチャーを-X/+0。パワー0になったものをタップし、その数だけ相手に1点
         const x = Math.max(0, this.power(src));
@@ -4290,6 +4666,7 @@ export class Game {
 
   // ------------------------------------------------------------ 状況起因処理
   checkState() {
+    this.processReturns();
     for (let guard = 0; guard < 20; guard++) {
       let changed = false;
       for (const p of this.players) {
@@ -4525,24 +4902,51 @@ export class Game {
   }
 
   // ------------------------------------------------------------ ゲームの流れ
-  async run(): Promise<PlayerId | null> {
-    try {
-      // 第16a弾:ゲーム開始時(アナライザーの分析対象、信仰の記録)
-      for (const [i, pl] of this.players.entries()) {
-        const all = [...pl.library, ...pl.extra];
-        const an = all.map((o) => abilityOf(o.card, "analyzer")).find((a) => a);
-        if (an) {
-          pl.analyzer = true;
-          (pl.faith ??= {})["アナライザー"] = 0;
-          for (let k = 0; k < an.n; k++) {
-            const g = this.newObj(an.card as Card, i as PlayerId, "library");
+  /** ゲーム開始時の処理(ライブラリーを切る前) */
+  gameStart() {
+    for (const [i, pl] of this.players.entries()) {
+      const all = [...pl.library, ...pl.extra];
+      const an = all.map((o) => abilityOf(o.card, "analyzer")).find((a) => a);
+      if (an) {
+        pl.analyzer = true;
+        (pl.faith ??= {})["アナライザー"] = 0;
+        for (let k = 0; k < an.n; k++) {
+          const g = this.newObj(an.card as Card, i as PlayerId, "library");
+          g.generated = true;
+          pl.library.push(g);
+        }
+        this.addLog(`アナライザー:ライブラリーに《分析対象》を${an.n}枚生成した`, i as PlayerId);
+      }
+      if (all.some((o) => abilityOf(o.card, "faithCost")?.faith === "リーヴラ")) (pl.faith ??= {})["リーヴラ"] = 0;
+      // 第16b弾:喰災の咎人 ネル(虚無の歓待。1ゲームに1回)
+      const nell = all.map((o) => abilityOf(o.card, "nellStart")).find((a) => a);
+      if (nell && !pl.nellStarted) {
+        pl.nellStarted = true;
+        this.addLog("喰災の咎人 ネル:ゲーム開始時に虚無の歓待を得た", i as PlayerId);
+        this.gainHospitality(i as PlayerId, nell.n);
+      }
+      // 第16b弾:鎧装の咎人 ガルヴァス(本体を戦場に出し、部位をライブラリーに生成する)
+      const core = pl.extra.map((o) => abilityOf(o.card, "galvasCore")).find((a) => a);
+      if (core) {
+        const body = this.newObj(core.body as Card, i as PlayerId, "battlefield");
+        body.generated = true;
+        pl.battlefield.push(body);
+        let n = 0;
+        for (const part of core.parts)
+          for (let k = 0; k < part.n; k++) {
+            const g = this.newObj(part.card as Card, i as PlayerId, "library");
             g.generated = true;
             pl.library.push(g);
+            n++;
           }
-          this.addLog(`アナライザー:ライブラリーに《分析対象》を${an.n}枚生成した`, i as PlayerId);
-        }
-        if (all.some((o) => abilityOf(o.card, "faithCost")?.faith === "リーヴラ")) (pl.faith ??= {})["リーヴラ"] = 0;
+        this.addLog(`鎧装の咎人 ガルヴァス:《${body.card.name}》が戦場に出て、ライブラリーに部位を${n}枚生成した`, i as PlayerId);
       }
+    }
+  }
+
+  async run(): Promise<PlayerId | null> {
+    try {
+      this.gameStart();
       for (const p of this.players) this.shuffle(p.library);
       for (const id of [0, 1] as PlayerId[]) {
         this.draw(id, 6);
@@ -4610,6 +5014,16 @@ export class Game {
     this.onceUsed.clear();
     // アップキープ
     this.step = "upkeep";
+    // 消失:時間カウンターを1つ取り除き、最後の1つなら生け贄に捧げる(第16b弾)
+    for (const o of [...pl.battlefield])
+      if ((o.timeCounters ?? 0) > 0) {
+        o.timeCounters = o.timeCounters! - 1;
+        if (o.timeCounters <= 0) {
+          this.addLog(`消失:${o.card.name}の時間カウンターがなくなった`, p);
+          this.sacrifice(o, p);
+        } else this.addLog(`消失:${o.card.name}の時間カウンターが1つ減った(残り${o.timeCounters})`, p);
+      }
+    this.checkState();
     this.queueTriggers("upkeep", this.sources(p));
     await this.priorityStep();
     // ドロー
@@ -4635,6 +5049,14 @@ export class Game {
     this.queueTriggers("endStep", this.sources(p));
     // 陰謀 ― ターン終了時に(どちらのターンでも)
     for (const q of [p, this.other(p)] as PlayerId[]) this.queueTriggers("anyEndStep", this.sources(q));
+    // セラフィナ:追放されていたなら、次のターンの終了時に戦場に戻る(第16b弾)
+    for (const [uid, rec] of this.sealed)
+      if (rec.returnTurn === this.turn) {
+        const o = this.players[rec.controller].exile.find((x) => x.uid === uid) ?? this.players[this.other(rec.controller)].exile.find((x) => x.uid === uid);
+        if (!o) continue;
+        this.addLog(`${o.card.name}が追放領域から戦場に戻った`, rec.controller);
+        this.enterBattlefield(o, rec.controller);
+      }
     // 百鬼顕現で出たクリーチャー:次の対戦相手のターンの終了時に墓地に置かれる
     for (const q of [0, 1] as PlayerId[])
       for (const o of [...this.players[q].battlefield])

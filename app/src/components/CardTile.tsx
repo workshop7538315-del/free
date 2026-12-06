@@ -44,8 +44,8 @@ type Props = {
 };
 
 export function CardTile({ card, count, onChange, compact = false }: Props) {
-  const category = colorCategory(card.cost);
-  const colors = cardColors(card.cost);
+  const category = colorCategory(card.cost, card.colorIndicator);
+  const colors = card.colorIndicator ?? cardColors(card.cost);
   const frame =
     colors.length > 1
       ? `linear-gradient(135deg, ${colors.map((c) => `var(--mana-${c})`).join(", ")})`

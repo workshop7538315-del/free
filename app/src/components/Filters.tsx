@@ -171,7 +171,7 @@ export function Filters({ archetypes, value: f, onChange, shown, total }: Props)
             <option value="">パック:すべて</option>
             {PACKS.map((p) => (
               <option key={p.id} value={p.id}>
-                第{p.number}弾「{p.name.length > 12 ? `${p.name.slice(0, 12)}…` : p.name}」({p.total})
+                {p.label ?? `第${p.number}弾`}「{p.name.length > 12 ? `${p.name.slice(0, 12)}…` : p.name}」({p.total})
               </option>
             ))}
           </select>
@@ -200,7 +200,7 @@ export function Filters({ archetypes, value: f, onChange, shown, total }: Props)
         return (
           <p className="pack-info ui-acc-row" style={rowStyle()}>
             <strong>
-              第{p.number}弾「{p.name}」
+              {p.label ?? `第${p.number}弾`}「{p.name}」
             </strong>
             ({p.kind}・{p.words.join("/")})新規{p.newCards}枚{p.reprints.length > 0 && `+再録${p.reprints.length}枚`}。{p.theme}
           </p>
