@@ -128,6 +128,14 @@ export type Obj = {
   /** 第16b弾:時間カウンター(消失)、黒の咎人 モルガナがこのターンに与えたもの */
   timeCounters?: number;
   morganaUsed?: { turn: number; modes: string[] };
+  /** 第17弾:麻痺カウンター、鐘カウンター、死亡直前のパワー、唱えるときに追放した数(パピリオニッサ)、
+   *  解決後にライブラリーの一番下へ置く呪文、対戦相手のターンに唱えたターン番号(ナイトウィッチ) */
+  stun?: number;
+  bells?: number;
+  lastPower?: number;
+  papiN?: number;
+  papiBottom?: boolean;
+  nightTurn?: number;
 };
 
 export type Player = {
@@ -212,6 +220,13 @@ export type Player = {
   nellStarted?: boolean;
   /** 次に唱えるネルのコストの軽減 */
   nellNext?: number;
+  /** 第17弾:自分のカードによって死亡した自分のカードの数、取り除かれたカウンターの数(目覚まし時計)、
+   *  次の自分のターンに手札から唱えるコストが{2}多くなる(セミソムヌス)、このターンに唱えた呪文の数 */
+  ownKills?: number;
+  removedCounters?: number;
+  taxNext?: boolean;
+  taxActive?: boolean;
+  castThisTurn?: number;
 };
 
 export type TargetRef =
@@ -233,6 +248,8 @@ export type StackItem = {
   /** 再演で墓地から唱えた(解決後に追放される) */
   flashback: boolean;
   x: number;
+  /** そのプレイヤーがこのターンに最初に唱えた呪文(震律竜 トレモル テラエ) */
+  firstCast?: boolean;
 };
 
 export type CastFrom = "hand" | "mana" | "graveyard" | "dash" | "extra";
@@ -440,6 +457,24 @@ export function reduceGeneric(cost: string, n: number): string {
   return (left > 0 ? `{${left}}` : "") + rest.join("");
 }
 
+/** コストの汎用部分の数 */
+export function genericOf(cost: string): number {
+  let generic = 0;
+  for (const m of cost.matchAll(/\{([^}]+)\}/g)) if (/^\d+$/.test(m[1])) generic += Number(m[1]);
+  return generic;
+}
+
+/** コストの汎用部分を n 増やす */
+export function addGeneric(cost: string, n: number): string {
+  let generic = 0;
+  const rest: string[] = [];
+  for (const m of cost.matchAll(/\{([^}]+)\}/g)) {
+    if (/^\d+$/.test(m[1])) generic += Number(m[1]);
+    else rest.push(m[0]);
+  }
+  return `{${generic + n}}` + rest.join("");
+}
+
 const AURA_TARGET: TargetSpec = { t: "creature" };
 
 
@@ -632,6 +667,15 @@ export class Game {
   }
 
   private move(o: Obj, to: Zone, opts: { top?: boolean; tapped?: boolean; controller?: PlayerId } = {}) {
+    // 第17弾:パピリオニッサで唱えた呪文は、墓地に置かれる代わりにライブラリーの一番下へ(打ち消されても)
+    if (o.papiBottom && o.zone === "stack" && to !== "battlefield") {
+      o.papiBottom = undefined;
+      if (to === "graveyard" || to === "exile") {
+        to = "library";
+        opts = { ...opts, top: false };
+        this.addLog(`${o.card.name}はライブラリーの一番下に置かれた`, o.owner);
+      }
+    }
     if (to !== "battlefield" && this.anchored(o)) {
       this.addLog(`${o.card.name}は戦場を離れなかった`, o.controller);
       return;
@@ -725,6 +769,12 @@ export class Game {
     o.sick = false;
     o.damage = 0;
     o.counters = 0;
+    o.stun = undefined;
+    o.bells = undefined;
+    if (to !== "stack" && to !== "battlefield") {
+      o.papiN = undefined;
+      o.nightTurn = undefined;
+    }
     o.deathtouched = false;
     o.temp = [];
     o.perm = [];
@@ -780,6 +830,8 @@ export class Game {
         break;
       case "hand":
         p.hand.push(o);
+        // 霊龍 ウソラワタリのコピー:手札に加えられたら、対戦相手の戦場に出る(状況起因処理で)
+        if (abilityOf(o.card, "usoCopy")) this.pendingUso.push(o);
         break;
       case "mana":
         o.tapped = opts.tapped ?? cardColors(o.card.cost).length >= 2;
@@ -787,6 +839,9 @@ export class Game {
         break;
       case "graveyard":
         p.graveyard.push(o);
+        // 耽読竜 リベル ウォルクリス:インスタントかソーサリーが墓地に置かれるたび+1/+1カウンター
+        if (isInstantCard(o.card) || isSorceryCard(o.card))
+          for (const q of this.players) for (const b of q.battlefield) if (abilityOf(b.card, "spellToGraveCounter")) b.counters++;
         // 「どこからでも墓地に置かれたとき」
         for (const ab of abilitiesOf(o.card)) if (ab.a === "trigger" && ab.on === "toGraveyard") this.pendingTriggers.push({ obj: o, ability: ab, controller: o.owner });
         if (discarded) {
@@ -993,6 +1048,8 @@ export class Game {
         return pl.graveyard.filter((o) => isCreatureCard(o.card)).length;
       case "under":
         return 0;
+      case "ownKills":
+        return pl.ownKills ?? 0;
     }
   }
 
@@ -1046,6 +1103,7 @@ export class Game {
   underBonus(o: Obj): number {
     const n = o.under?.length ?? 0;
     if (!n) return 0;
+    if (abilityOf(o.card, "flos")) return 0;
     if ((o.card.subtype ?? "").split("・").includes("九子") && !abilityOf(o.card, "stackBonus")) return 0;
     return n;
   }
@@ -1105,6 +1163,8 @@ export class Game {
     for (const a of abilitiesOf(o.card)) if (a.a === "kw") set.add(a.kw);
     for (const a of this.galvasGains(o)) if (a.a === "kw") set.add(a.kw);
     for (const m of this.allMods(o)) for (const k of m.kw) set.add(k);
+    // 誘花竜 フロース フラックス:下に1枚以上重なっていれば接死
+    if (o.zone === "battlefield" && (o.under?.length ?? 0) >= 1 && abilityOf(o.card, "flos")) set.add("接死");
     return set;
   }
 
@@ -1191,6 +1251,8 @@ export class Game {
 
   private targetable(o: Obj, by: PlayerId): boolean {
     if (this.galvasIncomplete(o)) return false;
+    // 虚竜 セミソムヌス:それをコントロールしているプレイヤーのカードの対象にならない
+    if (o.zone === "battlefield" && o.controller === by && abilityOf(o.card, "semisomnus")) return false;
     return !(o.controller !== by && this.hasKw(o, "呪禁"));
   }
 
@@ -1419,6 +1481,8 @@ export class Game {
   effectiveCost(p: PlayerId, o: Obj, from: CastFrom): string | null {
     const c = o.card;
     let cost = c.cost;
+    // 偉大なる無垢の蓮華:対戦相手の呪文が解決した直後の、代わりのコスト
+    if (this.lotusAltUid === o.uid) return this.lotusAltCost();
     if (from === "mana") {
       if (o.faceDown) return null;
       const rel = releaseAbility(c);
@@ -1472,7 +1536,19 @@ export class Game {
     for (const src of this.sources(p))
       for (const a of this.activeAbilities(src))
         if (a.a === "static" && a.st.s === "discount" && matchFilter(c, a.st.filter) && (!a.if || this.cond(a.if, p))) discount += a.st.n;
-    return reduceGeneric(cost, discount);
+    // 第17弾
+    if (from === "hand" || from === "graveyard" || from === "extra") {
+      // 赤冠龍 チチルウェイ:元々のパワーが1のクリーチャーをタップして軽くする
+      if (abilityOf(c, "tapOnes") && !this.noTapOnes) discount += this.tapOnesCandidates(p, o).length;
+      // 耽美竜 パピリオニッサ キュアネア:インスタントとソーサリーを追放して軽くする
+      if (abilityOf(c, "papiExile")) discount += this.papiPick ?? this.papiCandidates(p, o).length;
+      // 目覚まし時計:取り除かれたカウンターの数
+      if (abilityOf(c, "alarmCost")) discount += this.players[p].removedCounters ?? 0;
+    }
+    const reduced = reduceGeneric(cost, discount);
+    // 虚竜 セミソムヌス:次の自分のターンに手札から唱えるコストが{2}多くなる
+    if (from === "hand" && this.players[p].taxActive && this.active === p) return addGeneric(reduced, 2);
+    return reduced;
   }
 
   /** 唱えられるか(コストと対象の有無とタイミング) */
@@ -1676,6 +1752,195 @@ export class Game {
         }
       }
     }
+  }
+
+  // ------------------------------------------------------------ 第17弾(大いなる竜たち)
+  /** 偉大なる無垢の蓮華を代わりのコストで唱えている */
+  private lotusAltUid?: number;
+  /** コストの計算で、チチルウェイのタップの軽減を数えない */
+  private noTapOnes = false;
+  /** コストの計算で、パピリオニッサの追放の数をこの値にする */
+  private papiPick?: number;
+  /** 手札に加えられたウソラワタリのコピー */
+  private pendingUso: Obj[] = [];
+  /** 目覚まし時計で取り除き、ターン終了時に戻すカウンター */
+  private alarmRestore: { o: Obj; counters: number; stun: number; bells: number; time: number }[] = [];
+  /** 生け贄に捧げているプレイヤー */
+  private sacBy?: PlayerId;
+  /** 直前に解決した呪文 */
+  private lastResolved?: StackItem;
+  /** ウソラワタリのコピー(元のカードごとに1つ) */
+  private usoCopies = new Map<string, Card>();
+
+  /** チチルウェイ:タップできる元々のパワーが1のクリーチャー */
+  tapOnesCandidates(p: PlayerId, o: Obj): Obj[] {
+    return this.creatures(p).filter((x) => x !== o && !x.tapped && x.card.power === 1);
+  }
+
+  /** パピリオニッサ:追放できる手札と墓地のインスタントとソーサリー */
+  papiCandidates(p: PlayerId, o: Obj): Obj[] {
+    const pl = this.players[p];
+    const spell = (x: Obj) => x !== o && (isInstantCard(x.card) || isSorceryCard(x.card));
+    // 墓地のものを先に(手札は残したい)
+    return [...pl.graveyard.filter(spell), ...pl.hand.filter(spell)];
+  }
+
+  /** 偉大なる無垢の蓮華の代わりのコスト:{5}{G}{G}から、お互いのマナゾーンのタップしているカード1枚につき{1}少なくなる */
+  lotusAltCost(): string {
+    const tapped = this.players[0].mana.filter((m) => m.tapped).length + this.players[1].mana.filter((m) => m.tapped).length;
+    return reduceGeneric("{5}{G}{G}", tapped);
+  }
+
+  /** 果敢:クリーチャーでない呪文を唱えるたび、果敢を持つクリーチャーは+1/+1 */
+  private prowess(p: PlayerId) {
+    const list = this.creatures(p).filter((o) => this.hasKw(o, "果敢"));
+    for (const o of list) o.temp.push({ p: 1, t: 1, kw: [] });
+    if (list.length) this.addLog(`果敢:${list.length === 1 ? list[0].card.name : `${list.length}体のクリーチャー`}が+1/+1`, p);
+  }
+
+  /** カウンターが取り除かれた(目覚まし時計の数。どちらのプレイヤーも数える) */
+  private noteRemoved(n: number) {
+    if (n <= 0) return;
+    for (const q of this.players) q.removedCounters = (q.removedCounters ?? 0) + n;
+  }
+
+  /** 唱えられる呪文か(対象があるか。コストとタイミングは見ない) */
+  hasLegalTargets(p: PlayerId, o: Obj): boolean {
+    const sp = spellAbility(o.card);
+    if (!sp) return false;
+    if (sp.modes) return sp.modes.some((m) => (m.targets ?? []).every((t) => this.targetOptions(t, p).length > 0));
+    return (sp.targets ?? []).every((t) => this.targetOptions(t, p).length > 0);
+  }
+
+  /** 呪文が解決した直後 */
+  private async afterSpellResolved(item: StackItem) {
+    const q = this.other(item.controller);
+    // 震律竜 トレモル テラエ:対戦相手がこのターンに最初に唱えた呪文が解決したとき
+    if (item.firstCast)
+      for (const o of this.players[q].battlefield)
+        for (const ab of this.activeAbilities(o))
+          if (ab.a === "tremor") this.pendingTriggers.push({ obj: o, ability: { a: "trigger", on: "etb", effects: [{ do: "tapAllMana" }] }, controller: q });
+    await this.flushTriggers();
+    // 偉大なる無垢の蓮華:対戦相手の呪文が解決した直後に、代わりのコストで唱えてもよい
+    if (this.winner !== undefined) return;
+    for (const o of [...this.players[q].hand]) {
+      if (!abilityOf(o.card, "lotusAlt") || o.zone !== "hand") continue;
+      const cost = this.lotusAltCost();
+      if (!this.canPay(q, cost)) continue;
+      if (!(await this.askYesNo(q, `偉大なる無垢の蓮華:対戦相手の呪文が解決しました。${cost}で唱えますか?`, "may", o))) continue;
+      this.lotusAltUid = o.uid;
+      try {
+        await this.cast(q, o, "hand");
+      } finally {
+        this.lotusAltUid = undefined;
+      }
+      await this.flushTriggers();
+      break;
+    }
+  }
+
+  /** 霊龍 ウソラワタリのコピーのカード */
+  private usoCopyCard(card: Card): Card {
+    if (abilityOf(card, "usoCopy")) return card;
+    const cached = this.usoCopies.get(card.id);
+    if (cached) return cached;
+    const copy: Card = {
+      ...card,
+      id: `${card.id}c`,
+      rarity: "生成",
+      abilities: [
+        ...abilitiesOf(card).filter((a) => a.a === "kw"),
+        { a: "usoCopy" },
+        { a: "trigger", on: "dies", effects: [{ do: "usoGen", n: 2 }] },
+      ],
+      text: [
+        abilitiesOf(card).flatMap((a) => (a.a === "kw" ? [a.kw] : [])).join("、"),
+        `これが手札に加えられたとき、これを対戦相手の戦場に出す。(代わりのカードは引かない)`,
+        `${card.name}が死亡したとき、これのコピーを2枚、対戦相手のライブラリーに生成して切り直す。`,
+      ],
+      flavor: "乗っ取られた者の怨念。",
+    };
+    this.usoCopies.set(card.id, copy);
+    return copy;
+  }
+
+  /** 誘花竜 フロース フラックス:下に5枚以上重なったら、2枚になるように追放してトークンのコピーを出す */
+  private async flosCheck(o: Obj) {
+    if (o.zone !== "battlefield" || (o.under?.length ?? 0) < 5) return;
+    const n = o.under!.length - 2;
+    const picked = await this.askCards(o.controller, `${o.card.name}:下から追放するカードを${n}枚選んでください`, [...o.under!], n, "bottom");
+    o.under = o.under!.filter((u) => !picked.includes(u));
+    for (const u of picked) {
+      u.zone = "limbo";
+      this.move(u, "exile");
+    }
+    const tok = this.newObj(o.card, o.controller, "limbo");
+    tok.token = true;
+    this.addLog(`${o.card.name}:下のカードを${n}枚追放し、トークンのコピーを出した`, o.controller);
+    this.enterBattlefield(tok, o.controller);
+  }
+
+  /** 虚竜 セミソムヌス:ターン終了時の無作為の効果 */
+  private async semiRandom(o: Obj) {
+    const p = o.controller;
+    const pl = this.players[p];
+    const others = (x: Obj) => x !== o && !this.galvasIncomplete(x);
+    const table: { label: string; ok: boolean; run: () => Promise<void> | void }[] = [
+      {
+        label: "手札を1枚捨てる",
+        ok: pl.hand.length > 0,
+        run: async () => {
+          const [x] = await this.askCards(p, "虚竜 セミソムヌス:捨てるカードを1枚選んでください", pl.hand, 1, "discard");
+          if (x) this.move(x, "graveyard");
+        },
+      },
+      {
+        label: "これ以外のクリーチャーを1体生け贄に捧げる",
+        ok: this.creatures(p).some(others),
+        run: async () => {
+          const [x] = await this.askCards(p, "虚竜 セミソムヌス:生け贄に捧げるクリーチャーを1体選んでください", this.creatures(p).filter(others), 1, "sacrifice");
+          if (x) this.sacrifice(x, p);
+        },
+      },
+      { label: "次の自分のターンに手札から唱えるコストが{2}多くなる", ok: true, run: () => void (pl.taxNext = true) },
+      {
+        label: "これの麻痺カウンターを10個取り除く",
+        ok: true,
+        run: () => {
+          const k = Math.min(10, o.stun ?? 0);
+          o.stun = (o.stun ?? 0) - k;
+          this.noteRemoved(k);
+        },
+      },
+      { label: "これを追放する", ok: true, run: () => this.move(o, "exile") },
+      { label: "3点のライフを失う", ok: true, run: () => void (pl.life -= 3) },
+      {
+        label: "ライブラリーの上から2枚を追放する",
+        ok: pl.library.length > 0,
+        run: () => {
+          for (const x of pl.library.slice(0, 2)) this.move(x, "exile");
+        },
+      },
+      {
+        label: "これ以外の自分のパーマネントを1つ手札に戻す",
+        ok: pl.battlefield.some(others),
+        run: async () => {
+          const [x] = await this.askCards(p, "虚竜 セミソムヌス:手札に戻すパーマネントを1つ選んでください", pl.battlefield.filter(others), 1, "sacrifice");
+          if (x) this.move(x, "hand");
+        },
+      },
+    ];
+    const ok = table.filter((t) => t.ok);
+    const pick = ok[Math.floor(this.rng() * ok.length)];
+    this.addLog(`虚竜 セミソムヌスの寝返り:${pick.label}`, p);
+    const prev = this.curCtl;
+    this.curCtl = p;
+    try {
+      await pick.run();
+    } finally {
+      this.curCtl = prev;
+    }
+    this.checkState();
   }
 
   // ------------------------------------------------------------ 第16b弾(オルドレニア刑務所)
@@ -2273,6 +2538,41 @@ export class Game {
     }
     const c = o.card;
     let cost = (o.viaKaiken || this.freeCastUid === o.uid ? "" : this.effectiveCost(p, o, from)) ?? c.cost;
+    const paying = !o.viaKaiken && this.freeCastUid !== o.uid && this.lotusAltUid !== o.uid;
+    // 赤冠龍 チチルウェイ:元々のパワーが1のクリーチャーをタップして軽くする
+    if (paying && abilityOf(c, "tapOnes") && from !== "mana") {
+      this.noTapOnes = true;
+      const base = this.effectiveCost(p, o, from) ?? c.cost;
+      this.noTapOnes = false;
+      const cands = this.tapOnesCandidates(p, o);
+      const n = Math.min(cands.length, genericOf(base));
+      cost = base;
+      if (n > 0) {
+        const picked = await this.askCards(p, `${c.name}:タップする元々のパワーが1のクリーチャーを${n}体選んでください(1体につきコストが{1}少なくなる)`, cands, n, "altTap");
+        for (const x of picked) x.tapped = true;
+        cost = reduceGeneric(base, picked.length);
+        this.addLog(`${c.name}:${picked.map((x) => x.card.name).join("、")}をタップして、コストを{${picked.length}}少なくした`, p);
+      }
+    }
+    // 耽美竜 パピリオニッサ キュアネア:手札と墓地のインスタントとソーサリーを追放して軽くする
+    if (paying && abilityOf(c, "papiExile") && from === "hand") {
+      this.papiPick = 0;
+      const base = this.effectiveCost(p, o, from) ?? c.cost;
+      this.papiPick = undefined;
+      const cands = this.papiCandidates(p, o);
+      let minK = 0;
+      while (minK < cands.length && !this.canPay(p, reduceGeneric(base, minK))) minK++;
+      let k = minK;
+      if (cands.length > minK) {
+        k = await this.ask<number>(p, { kind: "number", prompt: `${c.name}:手札と墓地のインスタントとソーサリーを何枚追放しますか?(1枚につきコストが{1}少なくなり、+1/+1カウンターが1個置かれる)`, min: minK, max: cands.length, obj: o });
+        k = Math.max(minK, Math.min(cands.length, Math.floor(k ?? minK)));
+      }
+      const picked = k >= cands.length ? [...cands] : await this.askCards(p, `${c.name}:追放するインスタントとソーサリーを${k}枚選んでください`, cands, k, "pick");
+      for (const x of picked) this.move(x, "exile");
+      if (picked.length) this.addLog(`${c.name}:${picked.map((x) => x.card.name).join("、")}を追放した`, p);
+      o.papiN = picked.length;
+      cost = reduceGeneric(base, picked.length);
+    }
     // 払う色を選ぶ(第16a弾:混成マナの色で効果が変わる)
     if (abilityOf(c, "paidChoice") && cost) {
       const m = cost.match(/\{([WUBRG])\/([WUBRG])\}/);
@@ -2350,6 +2650,12 @@ export class Game {
     this.move(o, "stack");
     this.usedCards.add(c.id);
     if (c.name.includes("ネル") && this.players[p].nellNext) this.players[p].nellNext = undefined;
+    // 第17弾:このターンに唱えた呪文の数(震律竜)、夜襲竜の印、目覚まし時計で数を0に戻す、果敢
+    const caster = this.players[p];
+    caster.castThisTurn = (caster.castThisTurn ?? 0) + 1;
+    if (abilityOf(c, "nightRaid") && this.active !== p) o.nightTurn = this.turn;
+    if (abilityOf(c, "alarmCost")) caster.removedCounters = 0;
+    if (!isCreatureCard(c)) this.prowess(p);
     if (isInstantCard(c) || isSorceryCard(c)) {
       this.players[p].spellsThisTurn++;
       // 狂気:青か赤のインスタントかソーサリー
@@ -2372,6 +2678,7 @@ export class Game {
       dashed: from === "dash",
       flashback: from === "graveyard",
       x,
+      firstCast: caster.castThisTurn === 1,
     };
     this.stack.push(item);
     const tgt = targets.length ? `(対象:${targets.map((t) => this.describeRef(t)).join("、")})` : "";
@@ -2499,6 +2806,7 @@ export class Game {
     const c = item.obj.card;
     if (item.kind === "spell") {
       this.stack.pop();
+      this.lastResolved = item;
       if (isPermanentCard(c)) {
         if (isAura(c)) {
           const t = item.targets[0];
@@ -2538,6 +2846,15 @@ export class Game {
     o.dashed = dashed;
     if (dashed) o.perm.push({ p: 0, t: 0, kw: ["速攻"] });
     o.x = x;
+    // 第17弾:パピリオニッサは追放した数の+1/+1カウンター、セミソムヌスはタップ状態で麻痺カウンター99個
+    if (o.papiN) {
+      o.counters += o.papiN;
+      o.papiN = undefined;
+    }
+    if (abilityOf(o.card, "semisomnus")) {
+      o.tapped = true;
+      o.stun = 99;
+    }
     this.addLog(`${o.card.name}が戦場に出た`, controller);
     this.entered(o);
   }
@@ -2681,6 +2998,8 @@ export class Game {
     if ("uid" in target && "card" in target) {
       const o = target;
       if (o.zone !== "battlefield") return;
+      // 黒煙竜 カリビアン-ティーチ:戦闘以外のダメージを受けない
+      if (!combat && abilityOf(o.card, "combatOnly")) return;
       o.damage += n;
       if (source && this.hasKw(source, "接死")) o.deathtouched = true;
     } else if (target.kind === "player") {
@@ -2702,12 +3021,21 @@ export class Game {
       this.addLog(`${o.card.name}は破壊されなかった(破壊不能)`, o.controller);
       return;
     }
+    if (abilityOf(o.card, "combatOnly")) {
+      this.addLog(`${o.card.name}は破壊されなかった(戦闘以外では破壊されない)`, o.controller);
+      return;
+    }
     this.die(o);
   }
 
   /** 生け贄に捧げる(「生け贄に捧げるたび」が誘発する) */
   private sacrifice(o: Obj, p: PlayerId) {
     if (o.zone !== "battlefield") return;
+    // 虚竜 セミソムヌス:それをコントロールしているプレイヤーは生け贄にできない
+    if (abilityOf(o.card, "semisomnus") && o.controller === p) {
+      this.addLog(`${o.card.name}は生け贄にできない`, p);
+      return;
+    }
     this.addLog(`${o.card.name}を生け贄に捧げた`, p);
     // 悲劇:生け贄に捧げるか、トークンでないクリーチャーが死亡するたび(クリーチャーは die の側で数える)
     // 悲劇は黒か赤のものだけ
@@ -2720,7 +3048,13 @@ export class Game {
           this.pendingTriggers.push({ obj: src, ability: ab, controller: p });
     // ラストワード:このパーマネント自身の「生け贄に捧げられたとき」(破壊や死亡では誘発しない)
     for (const ab of abilitiesOf(card)) if (ab.a === "trigger" && ab.on === "sacrificed") this.pendingTriggers.push({ obj: o, ability: ab, controller: p });
-    this.die(o);
+    const prevSac = this.sacBy;
+    this.sacBy = p;
+    try {
+      this.die(o);
+    } finally {
+      this.sacBy = prevSac;
+    }
   }
 
   // ------------------------------------------------------------ リリース召喚(秘蔵庫)
@@ -3205,7 +3539,11 @@ export class Game {
     const undying = wasCreature && !o.token && o.counters === 0 && this.hasKw(o, "不屈");
     const rinne = wasCreature && !o.token && this.hasKw(o, "輪廻");
     const tragic = wasCreature && !o.token && this.colorsOf(o).some((x) => x === "B" || x === "R");
+    // 第17弾:死亡直前のパワー(黒煙竜)、自分のカードによって死亡した自分のカード(霊龍 ウソラワタリ)
+    if (wasCreature) o.lastPower = this.power(o);
+    const byOwn = !o.token && (this.curCtl === o.owner || this.sacBy === o.owner);
     this.move(o, "graveyard");
+    if (byOwn) this.players[o.owner].ownKills = (this.players[o.owner].ownKills ?? 0) + 1;
     if (wasCreature) this.diedThisTurn++;
     if ((o.zone as Zone) !== "under") this.addLog(`${o.card.name}が墓地に置かれた`, controller);
     if (tragic) this.gainApplause(controller, "悲劇", 1, true);
@@ -4130,6 +4468,230 @@ export class Game {
       case "hospitality":
         this.gainHospitality(p, e.n, !!e.buff);
         break;
+      // ---------------------------------------------------------- 第17弾(大いなる竜たち)
+      case "usoGen": {
+        const copy = this.usoCopyCard(src.card);
+        const lib = this.players[opp].library;
+        for (let i = 0; i < e.n; i++) {
+          const g = this.newObj(copy, opp, "library");
+          g.generated = true;
+          lib.push(g);
+        }
+        this.shuffle(lib);
+        this.addLog(`${src.card.name}:怨念のコピーを${e.n}枚、${this.players[opp].name}のライブラリーに生成した`, p);
+        break;
+      }
+      case "bell": {
+        if (src.zone !== "battlefield") break;
+        src.bells = (src.bells ?? 0) + 1;
+        const n = src.bells;
+        if (n === 1) {
+          this.addLog(`${src.card.name}の1度目の鐘:3点のライフを得た`, p);
+          this.gainLife(p, 3);
+        } else if (n === 2) {
+          const foes = this.creatures(opp);
+          if (!foes.length) {
+            this.addLog(`${src.card.name}の2度目の鐘:すくませる相手がいなかった`, p);
+            break;
+          }
+          const [t] = await this.askCards(p, `${src.card.name}:タップする対戦相手のクリーチャーを選んでください(次のアンタップ・ステップにアンタップしない)`, foes, 1, "shatter");
+          t.tapped = true;
+          t.freeze = true;
+          this.addLog(`${src.card.name}の2度目の鐘:${t.card.name}はすくんで動けない`, p);
+        } else {
+          src.bells = 0;
+          this.noteRemoved(n);
+          const foes = this.creatures(opp);
+          const top = Math.max(-99, ...foes.map((c) => this.power(c)));
+          const cands = foes.filter((c) => this.power(c) === top);
+          if (!cands.length) {
+            this.addLog(`${src.card.name}の3度目の鐘:鳴り終わった`, p);
+            break;
+          }
+          const [t] = await this.askCards(p, `${src.card.name}:追放する対戦相手のクリーチャーを選んでください`, cands, 1, "shatter");
+          this.move(t, "exile");
+          this.addLog(`${src.card.name}の3度目の鐘:${t.card.name}を追放した`, p);
+        }
+        break;
+      }
+      case "mitama": {
+        for (const x of pl.library.slice(0, 3)) this.move(x, "graveyard");
+        const isSpirit = (x: Obj) => isCreatureCard(x.card) && (x.card.subtype ?? "").split("・").includes("スピリット");
+        const perms = pl.graveyard.filter((x) => isPermanentCard(x.card));
+        if (perms.length) {
+          // スピリットが1枚しかないなら、それは戦場に出すために残す(重いものから)
+          const keep = pl.graveyard.filter(isSpirit).length === 1;
+          const order = [...perms].sort((a, b) => (keep ? Number(isSpirit(a)) - Number(isSpirit(b)) : 0) || manaValue(b.card.cost) - manaValue(a.card.cost));
+          const [x] = await this.askCards(p, "ミタマオクリ:手札に加えるパーマネント・カードを1枚選んでください", order, 1, "pick");
+          this.move(x, "hand");
+          this.addLog(`ミタマオクリ:${x.card.name}を手札に加えた`, p);
+        }
+        const spirits = pl.graveyard.filter(isSpirit);
+        if (!spirits.length) break;
+        const [sp] = await this.askCards(p, "ミタマオクリ:戦場に出すスピリットを1枚選んでください", spirits, 1, "tutor");
+        this.enterBattlefield(sp, p);
+        const tok = this.newObj(sp.card, p, "limbo");
+        tok.token = true;
+        this.enterBattlefield(tok, p);
+        this.addLog(`ミタマオクリ:${sp.card.name}とそのコピーを呼び戻し、もう一度死なせた`, p);
+        this.die(sp);
+        this.die(tok);
+        break;
+      }
+      case "liberEtb": {
+        const x = src.x;
+        const milled = pl.library.slice(0, x);
+        for (const m of milled) this.move(m, "graveyard");
+        let need = milled.length;
+        let n = 0;
+        const them = this.players[opp];
+        while (need > 0 && them.library.length) {
+          const t = them.library[0];
+          if (isInstantCard(t.card) || isSorceryCard(t.card)) need--;
+          this.move(t, "graveyard");
+          n++;
+        }
+        this.addLog(`${src.card.name}:自分のライブラリーを${milled.length}枚、${them.name}のライブラリーを${n}枚切削した`, p);
+        break;
+      }
+      case "papiCast": {
+        const cands = pl.exile.filter((x) => (isInstantCard(x.card) || isSorceryCard(x.card)) && this.hasLegalTargets(p, x));
+        if (!cands.length) break;
+        const sorted = [...cands].sort((a, b) => manaValue(b.card.cost) - manaValue(a.card.cost));
+        const [x] = await this.askCards(p, `${src.card.name}:コストを払わずに唱える、追放領域のインスタントかソーサリーを選んでください`, sorted, 1, "pick");
+        if (!x || !(await this.askYesNo(p, `${src.card.name}:${x.card.name}をコストを払わずに唱えますか?(その後、ライブラリーの一番下に置かれる)`, "may", x))) break;
+        x.papiBottom = true;
+        this.freeCastUid = x.uid;
+        try {
+          await this.cast(p, x, "hand");
+        } finally {
+          this.freeCastUid = undefined;
+          if (x.zone === "exile") x.papiBottom = undefined;
+        }
+        break;
+      }
+      case "engrossed": {
+        for (const x of pl.library.slice(0, 5)) this.move(x, "graveyard");
+        const isSpell = (x: Obj) => isInstantCard(x.card) || isSorceryCard(x.card);
+        const mine = pl.graveyard.filter(isSpell);
+        this.shuffle(mine);
+        for (const x of mine) this.move(x, "library", { top: true });
+        const theirs = this.players[opp].graveyard.filter(isSpell);
+        for (const x of theirs) this.move(x, "library");
+        this.addLog(`のめり込む熱望:自分のインスタントとソーサリー${mine.length}枚をライブラリーの一番上に、${this.players[opp].name}のもの${theirs.length}枚を一番下に置いた`, p);
+        break;
+      }
+      case "singDance": {
+        const hit = () => {
+          const opts: (Obj | PlayerId)[] = [opp, ...this.creatures(opp)];
+          const t = opts[Math.floor(this.rng() * opts.length)];
+          if (typeof t === "number") this.dealDamage(src, { kind: "player", id: t }, 1);
+          else {
+            this.dealDamage(src, t, 1);
+            this.addLog(`${src.card.name}が${t.card.name}に1点のダメージ`, p);
+          }
+        };
+        hit();
+        const n = this.creatures(p).filter((c) => c.card.power === 1).length;
+        if (n > 0) this.addLog(`${src.card.name}:コピーを${n}回唱えた`, p);
+        for (let i = 0; i < n; i++) {
+          // コピーを唱えた(果敢と「インスタントかソーサリーを唱えるたび」が働く)
+          pl.spellsThisTurn++;
+          this.prowess(p);
+          for (const s2 of this.sources(p))
+            for (const ab of this.activeAbilities(s2)) if (ab.a === "trigger" && ab.on === "castSpell") this.pendingTriggers.push({ obj: s2, ability: ab, controller: p });
+          hit();
+          this.checkState();
+        }
+        break;
+      }
+      case "saxumFlip": {
+        if (src.zone !== "graveyard" || !src.card.back) break;
+        src.front = src.card;
+        src.card = src.card.back;
+        this.addLog(`${src.front.name}の岩盤がはがれ、《${src.card.name}》が現れた`, p);
+        this.enterBattlefield(src, p);
+        break;
+      }
+      case "tapAllMana": {
+        for (const q of this.players) for (const m of q.mana) m.tapped = true;
+        this.addLog(`${src.card.name}が大地を鳴らした:お互いのマナゾーンのカードがすべてタップした`, p);
+        break;
+      }
+      case "lotus": {
+        const dragons = pl.hand.filter((x) => isCreatureCard(x.card) && (x.card.subtype ?? "").split("・").includes("ドラゴン"));
+        if (!dragons.length) {
+          this.addLog("偉大なる無垢の蓮華:手札にドラゴンがいなかった", p);
+          break;
+        }
+        const [d] = await this.askCards(p, "偉大なる無垢の蓮華:戦場に出すドラゴンを選んでください", dragons, 1, "tutor");
+        this.enterBattlefield(d, p);
+        const foes = this.creatures(opp);
+        if (foes.length) {
+          const pw = this.power(d);
+          const v = (c: Obj) => (this.toughness(c) - c.damage <= pw || this.hasKw(d, "接死") ? 100 : 0) + this.power(c) + this.toughness(c);
+          const [t] = await this.askCards(p, `偉大なる無垢の蓮華:${d.card.name}と格闘させる対戦相手のクリーチャーを選んでください`, [...foes].sort((a, b) => v(b) - v(a)), 1, "pick");
+          this.dealDamage(d, t, this.power(d));
+          this.dealDamage(t, d, this.power(t));
+          this.addLog(`${d.card.name}と${t.card.name}が格闘した`, p);
+          this.checkState();
+        }
+        if (d.zone === "battlefield") this.destroy(d);
+        break;
+      }
+      case "alarm": {
+        const total = (o: Obj) => o.counters + (o.stun ?? 0) + (o.bells ?? 0) + (o.timeCounters ?? 0);
+        const mine = this.creatures(p);
+        if (!mine.length) break;
+        const [t] = await this.askCards(p, "目覚まし時計:起こす自分のクリーチャーを選んでください", [...mine].sort((a, b) => total(b) - total(a)), 1, "pick");
+        const rec = { o: t, counters: t.counters, stun: t.stun ?? 0, bells: t.bells ?? 0, time: t.timeCounters ?? 0 };
+        const k = total(t);
+        this.alarmRestore.push(rec);
+        t.counters = 0;
+        t.stun = undefined;
+        t.bells = undefined;
+        t.timeCounters = undefined;
+        t.tapped = false;
+        const b = Math.min(10, k);
+        if (b > 0) t.temp.push({ p: b, t: b, kw: [] });
+        this.addLog(`目覚まし時計が鳴った:${t.card.name}が目を覚ました(カウンター${k}個を取り除き、+${b}/+${b})`, p);
+        break;
+      }
+      case "flosFight": {
+        if (src.zone !== "battlefield") break;
+        const foes = this.creatures(opp);
+        if (!foes.length) break;
+        const pw = this.power(src);
+        const dt = this.hasKw(src, "接死");
+        const v = (c: Obj) => (this.toughness(c) - c.damage <= pw || dt ? 100 : 0) - (this.power(c) >= this.toughness(src) - src.damage ? 50 : 0) + this.power(c) + this.toughness(c);
+        const [t] = await this.askCards(p, `${src.card.name}:格闘する対戦相手のクリーチャーを選んでください`, [...foes].sort((a, b) => v(b) - v(a)), 1, "pick");
+        this.dealDamage(src, t, this.power(src));
+        this.dealDamage(t, src, this.power(t));
+        this.addLog(`${src.card.name}と${t.card.name}が格闘した`, p);
+        this.checkState();
+        if (src.zone === "battlefield" && t.zone === "graveyard" && !t.token && !t.generated) {
+          this.putUnder(src, t);
+          this.addLog(`${src.card.name}は${t.card.name}を呑み込み、下に重ねた`, p);
+          await this.flosCheck(src);
+        }
+        break;
+      }
+      case "genField": {
+        for (let i = 0; i < e.n; i++) {
+          const g = this.newObj(e.card as Card, p, "limbo");
+          g.generated = true;
+          this.enterBattlefield(g, p);
+        }
+        break;
+      }
+      case "teachBlast": {
+        const n = src.lastPower ?? src.card.power ?? 0;
+        if (n <= 0) break;
+        this.addLog(`${src.card.name}が爆発した:各クリーチャーと各プレイヤーに${n}点のダメージ`, p);
+        for (const q of this.players) for (const c of [...this.creatures(q.id)]) this.dealDamage(src, c, n);
+        for (const q of [p, opp] as PlayerId[]) this.dealDamage(src, { kind: "player", id: q }, n);
+        break;
+      }
       case "nellNext":
         pl.nellNext = (pl.nellNext ?? 0) + e.n;
         this.addLog(`次に唱えるネルのコストが{${pl.nellNext}}少なくなる`, p);
@@ -4702,6 +5264,16 @@ export class Game {
   // ------------------------------------------------------------ 状況起因処理
   checkState() {
     this.processReturns();
+    // 霊龍 ウソラワタリのコピー:手札に加えられたら、対戦相手(元の側)の戦場に出る
+    if (this.pendingUso.length) {
+      const list = this.pendingUso.splice(0);
+      for (const o of list) {
+        if (o.zone !== "hand") continue;
+        const to = this.other(o.owner);
+        this.addLog(`${o.card.name}の怨念が${this.players[o.owner].name}を乗っ取り、${this.players[to].name}の戦場に現れた`, to);
+        this.enterBattlefield(o, to);
+      }
+    }
     for (let guard = 0; guard < 20; guard++) {
       let changed = false;
       for (const p of this.players) {
@@ -4787,6 +5359,12 @@ export class Game {
       if (this.stack.length === 0) break;
       await this.resolveTop();
       this.checkState();
+      // 第17弾:呪文が解決した直後(震律竜 トレモル テラエ、偉大なる無垢の蓮華)
+      if (this.lastResolved) {
+        const it = this.lastResolved;
+        this.lastResolved = undefined;
+        await this.afterSpellResolved(it);
+      }
     }
     this.emptyPools();
   }
@@ -4795,6 +5373,13 @@ export class Game {
   private async combatPhase() {
     const p = this.active;
     const d = this.other(p);
+    // 誘花竜 フロース フラックス:下に2枚以上重なっていれば、各戦闘の開始時にアンタップ
+    for (const q of this.players)
+      for (const o of q.battlefield)
+        if (o.tapped && abilityOf(o.card, "flos") && (o.under?.length ?? 0) >= 2) {
+          o.tapped = false;
+          this.addLog(`${o.card.name}がアンタップした`, o.controller);
+        }
     const candidates = this.creatures(p).filter((o) => this.canAttack(o));
     if (candidates.length === 0) return;
     this.step = "attack";
@@ -4846,6 +5431,17 @@ export class Game {
 
     // ダメージ
     this.step = "damage";
+    // 誘花竜 フロース フラックス(下に2枚以上):これと戦闘したクリーチャーを覚えておく
+    const flosFoes: [Obj, Obj][] = [];
+    for (const [a, bs] of Object.entries(this.combat.blocks)) {
+      const att = this.find(Number(a));
+      if (!att) continue;
+      for (const bu of bs) {
+        const b = this.find(bu);
+        if (!b) continue;
+        for (const [x, y] of [[att, b], [b, att]] as [Obj, Obj][]) if (abilityOf(x.card, "flos") && (x.under?.length ?? 0) >= 2) flosFoes.push([x, y]);
+      }
+    }
     const anyFirst = [...alive(), ...this.blockersInCombat()].some((o) => this.hasKw(o, "先制攻撃") || this.hasKw(o, "二段攻撃"));
     if (anyFirst) {
       this.combatDamage(true);
@@ -4853,6 +5449,12 @@ export class Game {
     }
     this.combatDamage(false);
     this.checkState();
+    for (const [f, y] of flosFoes) {
+      if (f.zone !== "battlefield" || y.zone !== "graveyard" || y.token || y.generated) continue;
+      this.putUnder(f, y);
+      this.addLog(`${f.card.name}は${y.card.name}を呑み込み、下に重ねた`, f.controller);
+      await this.flosCheck(f);
+    }
     await this.priorityStep();
     this.combat = null;
   }
@@ -5021,11 +5623,28 @@ export class Game {
     const pl = this.players[p];
     pl.turnCount++;
     this.addLog(`― ${pl.name}のターン${pl.turnCount} ―`, p);
+    // 虚竜 セミソムヌス:各ターンの最初に、ターンを行っているプレイヤーがコントロールを得る
+    for (const q of [this.other(p)] as PlayerId[])
+      for (const o of [...this.players[q].battlefield])
+        if (abilityOf(o.card, "semisomnus")) {
+          this.players[q].battlefield.splice(this.players[q].battlefield.indexOf(o), 1);
+          pl.battlefield.push(o);
+          o.controller = p;
+          o.sick = false;
+          this.addLog(`${o.card.name}は境界を渡り、${pl.name}のものになった`, p);
+        }
+    // セミソムヌスの効果:このターン、手札から唱えるコストが{2}多くなる
+    pl.taxActive = !!pl.taxNext;
+    pl.taxNext = false;
     // アンタップ
     this.step = "untap";
     for (const o of pl.battlefield) {
       if (o.freeze) o.freeze = false;
-      else o.tapped = false;
+      else if (o.tapped && (o.stun ?? 0) > 0) {
+        // 麻痺カウンター:アンタップする代わりに1個取り除く
+        o.stun = o.stun! - 1;
+        this.noteRemoved(1);
+      } else o.tapped = false;
       o.sick = false;
     }
     for (const o of pl.mana) o.tapped = false;
@@ -5044,6 +5663,7 @@ export class Game {
       q.assembledThisTurn = false;
       q.evolvedThisTurn = false;
       q.trapsSetThisTurn = 0;
+      q.castThisTurn = 0;
       for (const o of q.battlefield) o.attackedThisTurn = false;
     }
     this.onceUsed.clear();
@@ -5053,6 +5673,7 @@ export class Game {
     for (const o of [...pl.battlefield])
       if ((o.timeCounters ?? 0) > 0) {
         o.timeCounters = o.timeCounters! - 1;
+        this.noteRemoved(1);
         if (o.timeCounters <= 0) {
           this.addLog(`消失:${o.card.name}の時間カウンターがなくなった`, p);
           this.sacrifice(o, p);
@@ -5081,6 +5702,16 @@ export class Game {
         this.addLog(`${o.card.name}は疾駆の効果で手札に戻った`, p);
       }
     }
+    // 夜襲竜 ナイトウィッチ:対戦相手のターンに唱えたなら、ライブラリーの一番下へ
+    for (const q of this.players)
+      for (const o of [...q.battlefield])
+        if (o.nightTurn === this.turn && abilityOf(o.card, "nightRaid")) {
+          this.addLog(`${o.card.name}は夜の闇に帰り、ライブラリーの一番下に置かれた`, o.controller);
+          this.move(o, "library");
+        }
+    // 虚竜 セミソムヌス:麻痺カウンターがあるなら、コントローラーに無作為に何かが起きる
+    for (const o of [...pl.battlefield]) if (abilityOf(o.card, "semisomnus") && (o.stun ?? 0) > 0 && o.zone === "battlefield") await this.semiRandom(o);
+    this.checkState();
     this.queueTriggers("endStep", this.sources(p));
     // 陰謀 ― ターン終了時に(どちらのターンでも)
     for (const q of [p, this.other(p)] as PlayerId[]) this.queueTriggers("anyEndStep", this.sources(q));
@@ -5137,6 +5768,16 @@ export class Game {
         o.deathtouched = false;
         o.temp = [];
       }
+    // 目覚まし時計:取り除いたカウンターを元に戻す
+    for (const r of this.alarmRestore.splice(0)) {
+      if (r.o.zone !== "battlefield") continue;
+      r.o.counters += r.counters;
+      if (r.stun) r.o.stun = (r.o.stun ?? 0) + r.stun;
+      if (r.bells) r.o.bells = (r.o.bells ?? 0) + r.bells;
+      if (r.time) r.o.timeCounters = (r.o.timeCounters ?? 0) + r.time;
+      this.addLog(`目覚まし時計:${r.o.card.name}のカウンターが元に戻った`, r.o.controller);
+    }
+    pl.taxActive = false;
     // 留まる:期限のターンの終わりに、マナゾーンに置く
     for (const q of this.players)
       for (const o of [...q.battlefield])

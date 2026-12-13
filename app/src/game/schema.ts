@@ -122,7 +122,7 @@ export type Cond =
   /** 系譜:これらの名前の神が、自分の戦場か墓地にある(第13弾) */
   | { lineage: string[] };
 
-export type CountKind = "orig11" | "myGrave" | "analysisGrave" | "gold" | "facetPower" | "facetCount" | "mana" | "creatures" | "graveyard" | "graveyardCreatures" | "colorsInMana" | "hand" | "oppCreatures" | "burned" | "crests" | "colorlessMana";
+export type CountKind = "ownKills" | "orig11" | "myGrave" | "analysisGrave" | "gold" | "facetPower" | "facetCount" | "mana" | "creatures" | "graveyard" | "graveyardCreatures" | "colorsInMana" | "hand" | "oppCreatures" | "burned" | "crests" | "colorlessMana";
 
 /** 数。"X"=唱えたときのX、count=数を数える、perm=条件に合う自分のパーマネントの数 */
 export type Amount = number | "X" | { count: CountKind } | { count: "under" } | { count: "perm"; filter: Filter } | { count: "applause"; cat: Applause } | { count: "primary"; color: Color };
@@ -358,6 +358,22 @@ export type Effect = Common &
     | { do: "nellReveal"; n: number }
     /** 次に唱える名前に「ネル」を含む呪文のコストが n 少なくなる */
     | { do: "nellNext"; n: number }
+    /** 第17弾(大いなる竜たち) */
+    | { do: "usoGen"; n: number }
+    | { do: "bell" }
+    | { do: "mitama" }
+    | { do: "liberEtb" }
+    | { do: "papiCast" }
+    | { do: "engrossed" }
+    | { do: "singDance" }
+    | { do: "saxumFlip" }
+    | { do: "tapAllMana" }
+    | { do: "lotus" }
+    | { do: "alarm" }
+    | { do: "flosFight" }
+    /** card を n 枚生成して戦場に出す */
+    | { do: "genField"; card: unknown; n: number }
+    | { do: "teachBlast" }
   );
 
 export type TriggerEvent =
@@ -582,6 +598,29 @@ export type Ability = { text?: string } & (
   | { a: "galvasBody"; need: number }
   /** ガルヴァスの部位(墓地か追放領域に置かれるなら、代わりに本体の下に重なる) */
   | { a: "galvasPart" }
+  /** 第17弾(大いなる竜たち) */
+  /** インスタントかソーサリーが墓地に置かれるたび、+1/+1カウンター(耽読竜 リベル ウォルクリス) */
+  | { a: "spellToGraveCounter" }
+  /** 唱えるとき手札・墓地のインスタントとソーサリーを追放して軽くなる(耽美竜 パピリオニッサ キュアネア) */
+  | { a: "papiExile" }
+  /** 唱えるとき元々のパワーが1のクリーチャーをタップして軽くなる(赤冠龍 チチルウェイ) */
+  | { a: "tapOnes" }
+  /** 対戦相手の呪文が解決した直後に、代わりのコストで唱えられる(偉大なる無垢の蓮華) */
+  | { a: "lotusAlt" }
+  /** 虚竜 セミソムヌス */
+  | { a: "semisomnus" }
+  /** 取り除かれたカウンターの数だけ軽くなる(目覚まし時計) */
+  | { a: "alarmCost" }
+  /** 誘花竜 フロース フラックス(下に重なった数で能力を得る) */
+  | { a: "flos" }
+  /** 戦闘以外のダメージを受けず、戦闘以外では破壊されない(黒煙竜 カリビアン-ティーチ) */
+  | { a: "combatOnly" }
+  /** 対戦相手のターンに唱えたなら、ターン終了時にライブラリーの一番下へ(夜襲竜 ナイトウィッチ) */
+  | { a: "nightRaid" }
+  /** 対戦相手の最初の呪文が解決したとき、お互いのマナをタップする(震律竜 トレモル テラエ) */
+  | { a: "tremor" }
+  /** ウソラワタリのコピー:手札に加えられたとき、対戦相手の戦場に出る */
+  | { a: "usoCopy" }
   /** 裏方:プロデュースで、指定のタイプでなくてもこのカードを捨ててよい(第15弾) */
   | { a: "backstage" }
   | { a: "idolLesson"; genre: Genre; need: "creature" | "spell" | "perm"; flip: LessonFlip }

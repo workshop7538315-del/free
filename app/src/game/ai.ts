@@ -16,6 +16,7 @@ import {
   manaColors,
   isAura,
   isCreatureCard,
+  isPermanentCard,
   isEquipment,
   isInstantCard,
   isExtraCard,
@@ -899,6 +900,35 @@ function effectValue(g: Game, p: PlayerId, e: Effect, targets: TargetSpec[], inC
       // 部位は本体の下に重なって完成に近づくので、失う価値は小さめに見る
       return gain - loss * 0.4 + k * 0.3;
     }
+    // ---------------------------------------------------------- 第17弾
+    case "lotus": {
+      // 手札のドラゴンを出して格闘させる(出たときの効果は残る)
+      const dragons = me.hand.filter((o) => isCreatureCard(o.card) && (o.card.subtype ?? "").split("・").includes("ドラゴン"));
+      if (!dragons.length) return 0;
+      const best = Math.max(...dragons.map((o) => o.card.power ?? 0));
+      return 2.5 + bestKillable(best) + (dragons.some((o) => abilitiesOf(o.card).some((a) => a.a === "trigger" && (a.on === "etb" || a.on === "dies"))) ? 2 : 0);
+    }
+    case "singDance": {
+      const ones = myCreatures.filter((o) => o.card.power === 1).length;
+      const prowess = myCreatures.filter((o) => g.hasKw(o, "果敢")).length;
+      return (1 + ones) * 0.7 + prowess * (1 + ones) * 0.4;
+    }
+    case "engrossed":
+      return 2.2;
+    case "mitama": {
+      const spirit = me.graveyard.some((o) => isCreatureCard(o.card) && (o.card.subtype ?? "").split("・").includes("スピリット"));
+      const perm = me.graveyard.some((o) => isPermanentCard(o.card));
+      return 1 + (perm ? 1.2 : 0) + (spirit ? 3 : 0);
+    }
+    case "alarm": {
+      const total = (o: Obj) => o.counters + (o.stun ?? 0) + (o.bells ?? 0) + (o.timeCounters ?? 0);
+      const best = Math.max(0, ...myCreatures.filter((o) => !o.sick && g.active === p && g.step === "main1").map((o) => Math.min(10, total(o)) + (o.tapped && (o.stun ?? 0) > 0 ? g.power(o) : 0)));
+      return best >= 3 ? best : 0;
+    }
+    case "flosFight": {
+      const pw = Math.max(0, ...myCreatures.filter((o) => abilitiesOf(o.card).some((a) => a.a === "flos")).map((o) => g.power(o)));
+      return bestKillable(pw);
+    }
   }
   return 0;
 }
@@ -1176,6 +1206,8 @@ function chooseYesNo(g: Game, p: PlayerId, d: Extract<Decision, { kind: "yesno" 
         }
         return true;
       }
+      // 偉大なる無垢の蓮華:手札にドラゴンがいるときだけ
+      if (d.prompt.startsWith("偉大なる無垢の蓮華")) return me.hand.some((o) => isCreatureCard(o.card) && (o.card.subtype ?? "").split("・").includes("ドラゴン"));
       // 格闘:勝てて、自分が生き残る相手がいるときだけ
       if (d.prompt.includes("格闘") && d.obj) {
         const src = d.obj;

@@ -830,6 +830,16 @@ function MiniCard({
             時{o.timeCounters}
           </span>
         )}
+        {onField && (o.stun ?? 0) > 0 && (
+          <span className="mini-under" title={`麻痺カウンター${o.stun}個(アンタップするとき、代わりに1個取り除く)`}>
+            麻痺{o.stun}
+          </span>
+        )}
+        {onField && (o.bells ?? 0) > 0 && (
+          <span className="mini-under" title={`鐘カウンター${o.bells}個(3個で鳴り終わる)`}>
+            鐘{o.bells}
+          </span>
+        )}
         {onField && g.galvasIncomplete(o) ? (
           <span className="mini-under" title={`ガルヴァスの部位 ${g.galvasProgress(o).n}/${g.galvasProgress(o).need}`}>
             部位{g.galvasProgress(o).n}/{g.galvasProgress(o).need}
