@@ -1381,7 +1381,8 @@ function attackPlans(g: Game, p: PlayerId, a: Obj): { target: number; v: number 
   }
   for (const t of g.attackableFoes(a)) {
     const win = kills(g, a, t);
-    const lose = kills(g, t, a);
+    // タップしているクリーチャーは反撃しない
+    const lose = !t.tapped && kills(g, t, a);
     let v = !win ? (lose ? -creatureValue(g, a) : -0.5) : lose ? creatureValue(g, t) - creatureValue(g, a) : creatureValue(g, t) + 1;
     // トランプル:倒した超過分もプレイヤーに届く
     if (win && g.hasKw(a, "トランプル")) v += Math.max(0, pw - (g.toughness(t) - t.damage)) * 0.4;
@@ -1399,7 +1400,14 @@ function chooseOneAttacker(g: Game, p: PlayerId, options: number[]): number[] {
     const plan = attackPlans(g, p, a)[0];
     if (!plan) continue;
     // 攻撃するとタップする。価値の高いクリーチャーは少しだけ慎重に
-    const v = plan.v - (g.hasKw(a, "警戒") ? 0 : 0.2);
+    let v = plan.v - (g.hasKw(a, "警戒") ? 0 : 0.2);
+    // 攻撃するとタップして、次の相手のターンに反撃なしで攻撃される。倒されそうなら、その分を差し引く
+    if (!g.hasKw(a, "警戒") && plan.v < 100) {
+      const t = plan.target >= 0 ? g.find(plan.target) : undefined;
+      const diesNow = t ? !t.tapped && kills(g, t, a) : false;
+      const hunters = g.creatures(g.other(p)).filter((c) => c.uid !== plan.target && !g.isPacified(c) && !g.hasKw(c, "防衛") && g.power(c) >= g.toughness(a));
+      if (!diesNow && hunters.length > 0) v -= creatureValue(g, a) * 0.6;
+    }
     if (v > 0.25 && (!best || v > best.v)) best = { a, v };
   }
   return best ? [best.a.uid] : [];

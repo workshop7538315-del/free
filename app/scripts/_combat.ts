@@ -1,4 +1,4 @@
-// デュエマ式の戦闘(1体ずつ攻撃・タップしているクリーチャーへの攻撃・ブロッカー)を確かめる
+// 1体ずつの戦闘(遊戯王式の攻撃先・タップ中は反撃なし・ブロッカー)を確かめる
 import cardsJson from "../../cards/cards.json";
 import { Game, type PlayerId } from "../src/game/engine";
 import { CpuAgent } from "../src/game/ai";
@@ -74,7 +74,28 @@ const put = (g: any, p: PlayerId, card: any) => {
   ok(small.zone === "graveyard" && g2.players[1].life === life - 4, `トランプル:倒した超過分(6-2=4)がプレイヤーに届く(${life}→${g2.players[1].life})`);
 }
 
-// 2) ブロックできるのはブロッカーだけ。ブロックしたブロッカーはタップする
+// 1c) タップしているクリーチャーは、攻撃されても反撃しない
+{
+  const s0 = new Script({});
+  const g = mk(s0, new Script({}));
+  const A = put(g, 0, cr("x14", "攻め手", 2, 2));
+  const T = put(g, 1, cr("x15", "疲れた大物", 5, 2));
+  T.tapped = true;
+  (s0 as any).answers.attackers = [[A.uid], []];
+  (s0 as any).answers.attackTarget = [T.uid];
+  await g.combatPhase();
+  ok(T.zone === "graveyard" && A.zone === "battlefield" && A.damage === 0, `タップしている相手(5/2)は反撃せず、攻め手(2/2)は無傷(${A.zone}, ${A.damage})`);
+  const s2 = new Script({});
+  const g2 = mk(s2, new Script({}));
+  const A2 = put(g2, 0, cr("x16", "攻め手", 2, 2));
+  const U = put(g2, 1, cr("x17", "起きている大物", 5, 2));
+  (s2 as any).answers.attackers = [[A2.uid], []];
+  (s2 as any).answers.attackTarget = [U.uid];
+  await g2.combatPhase();
+  ok(U.zone === "graveyard" && A2.zone === "graveyard", "アンタップの相手は反撃する(相打ち)");
+}
+
+// 2) ブロックできるのはブロッカーだけ。ブロックしてもタップしない
 {
   const s0 = new Script({});
   const s1 = new Script({});
@@ -91,7 +112,7 @@ const put = (g: any, p: PlayerId, card: any) => {
   (s1 as any).answers.blockers = [{ [A.uid]: [wall.uid] }];
   const life = g.players[1].life;
   await g.combatPhase();
-  ok(wall.tapped && g.players[1].life === life && A.damage === 0 && wall.damage === 3, "壁がブロックしてタップし、ダメージは通らない");
+  ok(!wall.tapped && g.players[1].life === life && A.damage === 0 && wall.damage === 3, "壁がブロックしてもタップせず、ダメージは通らない");
 }
 
 // 3) 警戒は攻撃してもタップしないが、1回の戦闘で1回しか攻撃できない

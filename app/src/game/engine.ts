@@ -5456,7 +5456,7 @@ export class Game {
     await this.priorityStep();
     if (this.winner !== undefined || a.zone !== "battlefield") return;
 
-    // ブロック(ブロッカーだけ。ブロックしたブロッカーはタップする)
+    // ブロック(ブロッカーだけ。ブロックしてもタップしない)
     this.step = "block";
     const blockers = this.creatures(d).filter((b) => this.canBlock(b, a));
     if (blockers.length >= this.minBlockers(a)) {
@@ -5464,7 +5464,6 @@ export class Game {
       this.combat.blocks = this.validateBlocks(ans ?? {}, [a], blockers);
       const bs = (this.combat.blocks[a.uid] ?? []).map((u) => this.find(u)).filter((o): o is Obj => !!o);
       if (bs.length) {
-        for (const b of bs) b.tapped = true;
         this.addLog(`${a.card.name}を${bs.map((b) => b.card.name).join("と")}でブロックした`, d);
         // ブロックするたび(任務など)
         this.queueTriggers("blocks", bs);
@@ -5577,10 +5576,10 @@ export class Game {
         }
       }
       for (const b of blockers) if (dealsNow(b)) hits.push({ src: b, to: a, n: this.power(b) });
-      // 攻撃されたクリーチャーも攻撃クリーチャーにダメージを与える
+      // 攻撃されたクリーチャーも攻撃クリーチャーにダメージを与える。ただしタップしているなら反撃しない
       if (!blocked && this.combat.target !== undefined) {
         const tgt = this.find(this.combat.target);
-        if (tgt && tgt.zone === "battlefield" && dealsNow(tgt)) hits.push({ src: tgt, to: a, n: this.power(tgt) });
+        if (tgt && tgt.zone === "battlefield" && !tgt.tapped && dealsNow(tgt)) hits.push({ src: tgt, to: a, n: this.power(tgt) });
       }
     }
     const toPlayer: Record<number, number> = {};
