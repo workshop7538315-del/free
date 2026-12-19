@@ -51,19 +51,32 @@ for (const id of (process.env.DECKS ?? "").split(",").filter(Boolean)) {
     if (deck.pure && cs.length !== 1) return false;
     return cs.every((x) => cols.includes(x)) && (cols.length === 0 ? true : cs.length > 0);
   };
+  // デッキの主題タグ(25%以上のカードが持つタグ。種別タグは除く)
+  const tagCount: Record<string, number> = {};
+  for (const [cid, n] of Object.entries(list)) for (const t of byId.get(cid).tags ?? []) if (!["エンチャント", "人間", "三国志"].includes(t)) tagCount[t] = (tagCount[t] ?? 0) + n;
+  const deckTags = Object.keys(tagCount).filter((t) => tagCount[t] >= 10);
+  const onTheme = (c: any) => (c.tags ?? []).some((t: string) => deckTags.includes(t));
+  const highlander = Object.values(list).every((n) => n === 1);
+  const plain = (c: any) => ["コモン", "アンコモン"].includes(c.rarity);
   const changes: Record<string, number> = {};
   for (let r = 0; r < ROUNDS && (cur < 0.42 || cur > 0.58); r++) {
     const weak = cur < 0.5;
-    const pool = cards.filter((c) => fits(c) && (list[c.id] ?? 0) < 4 && !/releaseSummon|entrata|pioneer|assemble|evolveOnly|gem|curtainCall|vaultCast|lesson|dragon/.test(json(c)) && (weak ? answer(c) || defensive(c) : true));
+    const ok = (c: any) => fits(c) && (list[c.id] ?? 0) < (highlander ? 1 : 4) && !/releaseSummon|entrata|pioneer|assemble|evolveOnly|gem|curtainCall|vaultCast|lesson|dragon/.test(json(c));
+    // 弱い:同色の除去・守り(コモン/アンコモン)/強い:デッキ内の別カードを増やす、または主題のコモン/アンコモン
+    const pool = weak
+      ? cards.filter((c) => ok(c) && plain(c) && (answer(c) || defensive(c)))
+      : cards.filter((c) => ok(c) && ((list[c.id] ?? 0) > 0 ? !highlander : plain(c) && (onTheme(c) || deckTags.length === 0)));
     const inDeck = Object.keys(list);
+    const offTheme = inDeck.filter((x) => !onTheme(byId.get(x)));
     let best: { add: string; rem: string; k: number; v: number } | null = null;
     for (let t = 0; t < TRIES; t++) {
       const add = pool[Math.floor(rnd() * pool.length)];
-      // 弱いデッキ:除去でも守りでもないカードを抜く/強いデッキ:枚数の多いカードを抜く
-      const rems = weak ? inDeck.filter((x) => !answer(byId.get(x)) && !defensive(byId.get(x))) : [...inDeck].sort((a, b) => list[b] - list[a]).slice(0, 6);
+      // 弱いデッキ:除去でも守りでもないカード(主題外を優先)を抜く/強いデッキ:枚数の多いカードを抜く
+      let rems = weak ? inDeck.filter((x) => !answer(byId.get(x)) && !defensive(byId.get(x))) : [...inDeck].sort((a, b) => list[b] - list[a]).slice(0, 6);
+      if (weak && rems.some((x) => offTheme.includes(x)) && rnd() < 0.7) rems = rems.filter((x) => offTheme.includes(x));
       const rem = (rems.length ? rems : inDeck)[Math.floor(rnd() * (rems.length || inDeck.length))];
       if (!add || !rem || add.id === rem) continue;
-      const k = Math.min(2, list[rem], 4 - (list[add.id] ?? 0));
+      const k = Math.min(2, list[rem], (highlander ? 1 : 4) - (list[add.id] ?? 0));
       if (k <= 0) continue;
       const trial = { ...list, [rem]: list[rem] - k, [add.id]: (list[add.id] ?? 0) + k };
       if (trial[rem] === 0) delete trial[rem];
