@@ -282,8 +282,8 @@ export type Decision =
   | { kind: "chooseCards"; prompt: string; options: number[]; count: number; reason: "discard" | "burn" | "reclaim" | "erode" | "sacrifice" | "bottom" | "tutor" | "sacCost" | "veil" | "pioneerBase" | "heist" | "muster" | "dig" | "shatter" | "tuck" | "rotate" | "dragon" | "dragonBase" | "altTap" | "manaToGrave" | "underToVault" | "underToHand" | "quest" | "setTrap" | "regrow" | "seek" | "foxCover" | "lesson" | "produceDiscard" | "legend" | "pick" }
   /** 攻撃するクリーチャーを1体選ぶ(答えは [uid]。空なら戦闘を終える) */
   | { kind: "attackers"; options: number[] }
-  /** 攻撃先を選ぶ(答えは相手のタップしているクリーチャーの uid か、プレイヤーなら -1) */
-  | { kind: "attackTarget"; attacker: number; options: number[] }
+  /** 攻撃先を選ぶ(答えは相手のクリーチャーの uid か、プレイヤーなら -1。player が false なら直接攻撃できない) */
+  | { kind: "attackTarget"; attacker: number; options: number[]; player: boolean }
   /** モード呪文:選択肢から1つ選ぶ(答えは番号) */
   | { kind: "mode"; prompt: string; options: string[]; source: Obj; modes: SpellMode[] }
   /** 純色払いで支払う色を選ぶ */
@@ -5380,7 +5380,6 @@ export class Game {
   // ------------------------------------------------------------ 戦闘
   private async combatPhase() {
     const p = this.active;
-    const d = this.other(p);
     // 誘花竜 フロース フラックス:下に2枚以上重なっていれば、各戦闘の開始時にアンタップ
     for (const q of this.players)
       for (const o of q.battlefield)
@@ -5400,11 +5399,14 @@ export class Game {
       const chosen = await this.ask<number[]>(p, { kind: "attackers", options: candidates.map((o) => o.uid) });
       const a = candidates.find((o) => o.uid === chosen?.[0]);
       if (!a) break;
-      const foes = this.creatures(d).filter((o) => o.tapped && !this.galvasIncomplete(o));
+      const foes = this.attackableFoes(a);
+      const direct = this.canAttackDirectly(a);
       let target: Obj | undefined;
       if (foes.length) {
-        const t = await this.ask<number>(p, { kind: "attackTarget", attacker: a.uid, options: foes.map((o) => o.uid) });
+        const t = await this.ask<number>(p, { kind: "attackTarget", attacker: a.uid, options: foes.map((o) => o.uid), player: direct });
         target = foes.find((o) => o.uid === t);
+        // 直接攻撃できないのに -1 が返ったら、最初のクリーチャーに攻撃する
+        if (!target && !direct) target = foes[0];
       }
       attackedNow.add(a.uid);
       allAttackers.push(a);
@@ -5415,6 +5417,22 @@ export class Game {
     // 喜劇:このターンに赤か白のクリーチャー2体以上で攻撃したとき
     const comic = allAttackers.filter((o) => this.colorsOf(o).some((x) => x === "R" || x === "W")).length;
     if (comic >= 2) this.gainApplause(p, "喜劇", comic >= 3 ? 2 : 1, true);
+  }
+
+  /** 攻撃できる相手のクリーチャー(遊戯王式:どのクリーチャーでも) */
+  attackableFoes(a: Obj): Obj[] {
+    return this.creatures(this.other(a.controller)).filter((o) => !this.galvasIncomplete(o));
+  }
+
+  /** 相手プレイヤーに直接攻撃できるか:相手の場がガラ空き、飛行(相手に飛行・到達がいない)、威圧・大威圧 */
+  canAttackDirectly(a: Obj): boolean {
+    const foes = this.attackableFoes(a);
+    if (foes.length === 0) return true;
+    if (this.hasKw(a, "飛行") && !foes.some((o) => this.hasKw(o, "飛行") || this.hasKw(o, "到達"))) return true;
+    const pw = this.power(a);
+    if (this.hasKw(a, "大威圧") && foes.every((o) => this.power(o) <= pw)) return true;
+    if (this.hasKw(a, "威圧") && foes.every((o) => this.power(o) < pw)) return true;
+    return false;
   }
 
   /** 1体の攻撃:攻撃 → ブロック → ダメージ */
@@ -5489,9 +5507,10 @@ export class Game {
       .filter((o): o is Obj => !!o && o.zone === "battlefield");
   }
 
-  /** この攻撃クリーチャーをブロックするのに必要な体数(威迫2、大威迫3) */
-  minBlockers(a: Obj): number {
-    return this.hasKw(a, "大威迫") ? 3 : this.hasKw(a, "威迫") ? 2 : 1;
+  /** この攻撃クリーチャーをブロックするのに必要な体数 */
+  minBlockers(_a: Obj): number {
+    // 遊戯王式に変えてから、威圧・大威圧は直接攻撃の条件になった(ブロックに必要な体数は1)
+    return 1;
   }
 
   private validateBlocks(ans: BlockAnswer, attackers: Obj[], blockers: Obj[]): BlockAnswer {
@@ -5530,10 +5549,18 @@ export class Game {
         const tgt = this.combat.target !== undefined ? this.find(this.combat.target) : undefined;
         if (!blocked && this.combat.target !== undefined) {
           // クリーチャーへの攻撃:お互いにダメージを与え合う(いなくなっていたら何も起きない)
-          if (tgt && tgt.zone === "battlefield") hits.push({ src: a, to: tgt, n: remaining });
+          if (tgt && tgt.zone === "battlefield") {
+            // トランプル(貫通):倒すのに必要な分を超えたダメージは相手プレイヤーへ
+            if (this.hasKw(a, "トランプル")) {
+              const lethal = this.hasKw(a, "接死") ? 1 : Math.max(0, this.toughness(tgt) - tgt.damage);
+              const n = Math.min(remaining, lethal);
+              hits.push({ src: a, to: tgt, n });
+              if (remaining - n > 0) hits.push({ src: a, to: d, n: remaining - n });
+            } else hits.push({ src: a, to: tgt, n: remaining });
+          }
         } else if (!blocked) hits.push({ src: a, to: d, n: remaining });
         else if (blockers.length === 0) {
-          if (this.hasKw(a, "トランプル") && this.combat.target === undefined) hits.push({ src: a, to: d, n: remaining });
+          if (this.hasKw(a, "トランプル")) hits.push({ src: a, to: d, n: remaining });
         } else {
           const trample = this.hasKw(a, "トランプル");
           const deathtouch = this.hasKw(a, "接死");
@@ -5545,7 +5572,7 @@ export class Game {
             if (n > 0) hits.push({ src: a, to: b, n });
             remaining -= n;
           });
-          if (trample && remaining > 0 && this.combat.target === undefined) hits.push({ src: a, to: d, n: remaining });
+          if (trample && remaining > 0) hits.push({ src: a, to: d, n: remaining });
         }
       }
       for (const b of blockers) if (dealsNow(b)) hits.push({ src: b, to: a, n: this.power(b) });

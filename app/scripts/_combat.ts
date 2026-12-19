@@ -36,26 +36,42 @@ const put = (g: any, p: PlayerId, card: any) => {
   return o;
 };
 
-// 1) 1体ずつ攻撃し、タップしているクリーチャーに攻撃できる。お互いにダメージ
+// 1) 1体ずつ攻撃。攻撃先は相手のどのクリーチャーでも。直接攻撃は場がガラ空きのときだけ
 {
-  const a = cr("x1", "攻め手", 3, 3);
-  const b = cr("x2", "二番手", 2, 2);
-  const tgt = cr("x3", "寝ている相手", 2, 2);
-  let g: any;
-  const s0 = new Script({ attackers: [[0], [0], []], attackTarget: [0] });
-  const s1 = new Script({});
-  g = mk(s0, s1);
-  const A = put(g, 0, a);
-  const B = put(g, 0, b);
-  const T = put(g, 1, tgt);
-  T.tapped = true;
+  const s0 = new Script({});
+  const g = mk(s0, new Script({}));
+  const A = put(g, 0, cr("x1", "攻め手", 3, 3));
+  const B = put(g, 0, cr("x2", "二番手", 2, 2));
+  const T = put(g, 1, cr("x3", "相手", 2, 2));
+  ok(!g.canAttackDirectly(A) && g.attackableFoes(A).includes(T), "相手の場にクリーチャーがいると直接攻撃できない(アンタップでも攻撃先にできる)");
   (s0 as any).answers.attackers = [[A.uid], [B.uid], []];
-  (s0 as any).answers.attackTarget = [T.uid, -1];
+  (s0 as any).answers.attackTarget = [T.uid];
   const life = g.players[1].life;
   await g.combatPhase();
-  ok(T.zone === "graveyard" && A.damage === 2, `攻め手(3/3)が寝ている相手(2/2)に攻撃して倒し、2点受けた(${T.zone}, ${A.damage})`);
-  ok(g.players[1].life === life - 2, `二番手はプレイヤーに攻撃して2点(${life}→${g.players[1].life})`);
+  ok(T.zone === "graveyard" && A.damage === 2, `攻め手(3/3)が相手(2/2)に攻撃して倒し、2点受けた(${T.zone}, ${A.damage})`);
+  ok(g.players[1].life === life - 2, `場がガラ空きになったので、二番手は直接攻撃して2点(${life}→${g.players[1].life})`);
   ok(A.tapped && B.tapped, "攻撃したクリーチャーはタップする");
+}
+
+// 1b) 飛行・威圧・トランプル
+{
+  const g = mk(new Script({}), new Script({}));
+  const F = put(g, 0, cr("x9", "鳥", 2, 2, ["飛行"]));
+  const M = put(g, 0, cr("x10", "威圧の獣", 4, 4, ["威圧"]));
+  const wall = put(g, 1, cr("x11", "小兵", 3, 3));
+  ok(g.canAttackDirectly(F), "飛行:相手に飛行・到達がいなければ直接攻撃できる");
+  ok(g.canAttackDirectly(M), "威圧:相手が全員これよりパワーが低ければ直接攻撃できる");
+  wall.perm.push({ p: 1, t: 0, kw: ["到達"] });
+  ok(!g.canAttackDirectly(F) && !g.canAttackDirectly(M), "相手に到達がいると飛行は直接攻撃できず、パワーが同じなら威圧もできない");
+  const s0 = new Script({});
+  const g2 = mk(s0, new Script({}));
+  const Tr = put(g2, 0, cr("x12", "踏みつぶし", 6, 6, ["トランプル"]));
+  const small = put(g2, 1, cr("x13", "小物", 1, 2));
+  (s0 as any).answers.attackers = [[Tr.uid], []];
+  (s0 as any).answers.attackTarget = [small.uid];
+  const life = g2.players[1].life;
+  await g2.combatPhase();
+  ok(small.zone === "graveyard" && g2.players[1].life === life - 4, `トランプル:倒した超過分(6-2=4)がプレイヤーに届く(${life}→${g2.players[1].life})`);
 }
 
 // 2) ブロックできるのはブロッカーだけ。ブロックしたブロッカーはタップする

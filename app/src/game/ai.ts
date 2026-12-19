@@ -47,14 +47,14 @@ const KW_VALUE: Record<string, number> = {
   先制攻撃: 1,
   トランプル: 0.6,
   呪禁: 1,
-  威迫: 1,
+  威圧: 1,
   警戒: 0.4,
   速攻: 0.4,
   到達: 0.4,
   瞬速: 0.3,
   防衛: -1.5,
   天翔: 2.5,
-  大威迫: 1.6,
+  大威圧: 1.6,
   吸血: 1.2,
   鉄壁: 1,
   輪廻: 0.8,
@@ -93,7 +93,7 @@ export class CpuAgent implements Agent {
       case "attackers":
         return chooseOneAttacker(g, p, d.options);
       case "attackTarget":
-        return chooseAttackTarget(g, p, d.attacker, d.options);
+        return chooseAttackTarget(g, p, d.attacker, d.options, d.player);
       case "blockers":
         return chooseBlocks(g, p, d.attackers, d.blockers);
       case "mode":
@@ -1364,52 +1364,57 @@ function chooseCards(g: Game, p: PlayerId, d: Extract<Decision, { kind: "chooseC
 }
 
 // ---------------------------------------------------------------- 攻撃とブロック
-/** デュエマ式:攻撃するクリーチャーを1体選ぶ(攻撃しないなら []) */
-function chooseOneAttacker(g: Game, p: PlayerId, options: number[]): number[] {
-  const opp = g.other(p);
-  const ok = new Set(chooseAttackers(g, p, options));
-  const cands = options.map((u) => g.find(u)).filter((o): o is Obj => !!o);
-  // 相手のタップしているクリーチャーを一方的に倒せるなら、それも攻撃する理由になる
-  const tapped = g.creatures(opp).filter((o) => o.tapped);
-  for (const a of cands) if (tapped.some((t) => kills(g, a, t) && !kills(g, t, a))) ok.add(a.uid);
-  // 攻撃するとタップして、次の相手のターンに殴り返される。価値の高いものは、一方的に倒されるなら控える
-  const oppLife = g.players[opp].life;
-  const myPower = cands.reduce((s, o) => s + Math.max(0, g.power(o)), 0);
-  const racing = oppLife <= myPower * 2;
-  const threats = g.creatures(opp).filter((o) => !g.hasKw(o, "防衛") && g.power(o) > 0);
-  const exposed = (a: Obj) => !g.hasKw(a, "警戒") && threats.some((t) => kills(g, t, a) && !kills(g, a, t));
-  const list = cands.filter((a) => ok.has(a.uid) && (racing || !exposed(a) || creatureValue(g, a) < 3 || tapped.some((t) => kills(g, a, t))));
-  if (!list.length) return [];
-  // 先に、タップしているクリーチャーを倒せるもの、次に回避能力のあるもの、パワーの大きいもの
-  const score = (a: Obj) => (tapped.some((t) => kills(g, a, t) && !kills(g, t, a)) ? 100 : 0) + (g.hasKw(a, "飛行") ? 5 : 0) + g.power(a);
-  list.sort((x, y) => score(y) - score(x));
-  return [list[0].uid];
-}
-
-/** デュエマ式:攻撃先を選ぶ(相手のタップしているクリーチャーの uid か、プレイヤーなら -1) */
-function chooseAttackTarget(g: Game, p: PlayerId, attacker: number, options: number[]): number {
-  const a = g.find(attacker);
-  if (!a) return -1;
+/** 1体の攻撃の見込み:攻撃先ごとの価値(プレイヤーは -1) */
+function attackPlans(g: Game, p: PlayerId, a: Obj): { target: number; v: number }[] {
   const opp = g.other(p);
   const oppLife = g.players[opp].life;
-  if (g.power(a) >= oppLife) return -1;
-  let best = -1;
-  let bestV = Math.max(0, g.power(a)) * (oppLife <= 8 ? 0.9 : 0.45);
-  for (const u of options) {
-    const t = g.find(u);
-    if (!t) continue;
+  const pw = Math.max(0, g.power(a));
+  // 割り込んでくるブロッカーのうち、一番いやなもの
+  const blockers = g.creatures(opp).filter((b) => g.canBlock(b, a));
+  const badBlock = blockers.some((b) => kills(g, b, a) && !kills(g, a, b));
+  const blockedAtAll = blockers.length > 0;
+  const plans: { target: number; v: number }[] = [];
+  if (g.canAttackDirectly(a)) {
+    let v = pw >= oppLife ? 100 : pw * (oppLife <= 8 ? 0.9 : 0.5);
+    if (blockedAtAll) v = badBlock ? -creatureValue(g, a) : v * 0.3;
+    plans.push({ target: -1, v });
+  }
+  for (const t of g.attackableFoes(a)) {
     const win = kills(g, a, t);
     const lose = kills(g, t, a);
-    const v = !win ? -99 : lose ? creatureValue(g, t) - creatureValue(g, a) : creatureValue(g, t) + 1;
-    if (v > bestV) {
-      bestV = v;
-      best = u;
-    }
+    let v = !win ? (lose ? -creatureValue(g, a) : -0.5) : lose ? creatureValue(g, t) - creatureValue(g, a) : creatureValue(g, t) + 1;
+    // トランプル:倒した超過分もプレイヤーに届く
+    if (win && g.hasKw(a, "トランプル")) v += Math.max(0, pw - (g.toughness(t) - t.damage)) * 0.4;
+    if (badBlock) v = Math.min(v, -creatureValue(g, a));
+    plans.push({ target: t.uid, v });
   }
-  return best;
+  return plans.sort((x, y) => y.v - x.v);
 }
 
-function chooseAttackers(g: Game, p: PlayerId, options: number[]): number[] {
+/** 遊戯王式:攻撃するクリーチャーを1体選ぶ(攻撃しないなら []) */
+function chooseOneAttacker(g: Game, p: PlayerId, options: number[]): number[] {
+  const cands = options.map((u) => g.find(u)).filter((o): o is Obj => !!o);
+  let best: { a: Obj; v: number } | null = null;
+  for (const a of cands) {
+    const plan = attackPlans(g, p, a)[0];
+    if (!plan) continue;
+    // 攻撃するとタップする。価値の高いクリーチャーは少しだけ慎重に
+    const v = plan.v - (g.hasKw(a, "警戒") ? 0 : 0.2);
+    if (v > 0.25 && (!best || v > best.v)) best = { a, v };
+  }
+  return best ? [best.a.uid] : [];
+}
+
+/** 攻撃先を選ぶ(相手のクリーチャーの uid か、プレイヤーなら -1) */
+function chooseAttackTarget(g: Game, p: PlayerId, attacker: number, options: number[], player: boolean): number {
+  const a = g.find(attacker);
+  if (!a) return player ? -1 : options[0];
+  const plan = attackPlans(g, p, a).find((x) => (x.target === -1 ? player : options.includes(x.target)));
+  return plan ? plan.target : player ? -1 : options[0];
+}
+
+/** (旧)MTG式で、まとめて攻撃するクリーチャーを選ぶ。今は使っていない */
+export function chooseAttackers(g: Game, p: PlayerId, options: number[]): number[] {
   const opp = g.other(p);
   const cands = options.map((u) => g.find(u)).filter((o): o is Obj => !!o);
   const blockers = g.creatures(opp).filter((b) => !b.tapped && !g.isPacified(b));

@@ -35,7 +35,7 @@ export const GATE = [
 
   // ================================================================ 秘蔵庫:祖霊(白黒)
   g(cr("hz05", "灯守の祖霊", "{2}{W}{B}", "スピリット・祖霊", 3, 3, "U", [releaseSummon(6), kw("飛行"), etb(E.lookTop()), dies(E.draw(1))])),
-  g(cr("hz06", "墓守の祖霊", "{3}{B}{B}", "スピリット・祖霊", 4, 4, "U", [releaseSummon(7), kw("威迫"), etb(E.ret("hand"), T.gyCre)])),
+  g(cr("hz06", "墓守の祖霊", "{3}{B}{B}", "スピリット・祖霊", 4, 4, "U", [releaseSummon(7), kw("威圧"), etb(E.ret("hand"), T.gyCre)])),
   g(cr("hz07", "審きの祖霊", "{4}{W}{W}", "スピリット・祖霊", 4, 5, "R", [releaseSummon(8), kw("飛行"), etb(E.tap(0, true), T.opp)])),
   g(cr("hz08", "万霊の祖", "{5}{W}{B}", "スピリット・祖霊", 6, 6, "M", [releaseSummon(11), kw("飛行", "絆魂"), etb([E.lose(3), E.gain(3)])])),
 
@@ -47,9 +47,9 @@ export const GATE = [
 
   // ================================================================ 秘蔵庫:種類なし
   g(cr("hz13", "門の守護者", "{1}{W}", "スピリット", 3, 3, "C", [releaseSummon(4, ANY), kw("先制攻撃")])),
-  g(cr("hz14", "黄泉の門番", "{3}{B}", "デーモン", 4, 4, "U", [releaseSummon(7, ANY), kw("威迫"), etb(E.discard(1, "opp")), dies([E.lose(2), E.gain(2)])])),
+  g(cr("hz14", "黄泉の門番", "{3}{B}", "デーモン", 4, 4, "U", [releaseSummon(7, ANY), kw("威圧"), etb(E.discard(1, "opp")), dies([E.lose(2), E.gain(2)])])),
   g(cr("hz15", "深海の守り神", "{3}{U}", "リバイアサン", 3, 5, "U", [releaseSummon(7, ANY), kw("呪禁"), etb([E.draw(2), E.discard(1)])])),
-  g(cr("hz16", "獄炎の鬼神", "{3}{B}{R}", "デーモン", 5, 4, "R", [releaseSummon(8, ANY), kw("速攻", "威迫"), attacks(E.lose(1))])),
+  g(cr("hz16", "獄炎の鬼神", "{3}{B}{R}", "デーモン", 5, 4, "R", [releaseSummon(8, ANY), kw("速攻", "威圧"), attacks(E.lose(1))])),
   g(cr("hz17", "秘蔵の竜", "{4}{R}{R}", "ドラゴン", 6, 5, "M", [releaseSummon(9, ANY), kw("飛行", "速攻"), etb(E.dmg(3), T.any)])),
 
   // ================================================================ 奉納:神獣(緑白)
@@ -119,7 +119,7 @@ export const GATE = [
   g(cr("hz69", "苔の門番", "{1}{G}", "ビースト", 2, 3, "C", [kw("到達"), etb(E.lookTop())])),
   g(cr("hz70", "門の大守護", "{3}{W}", "人間・騎士", 3, 4, "U", [kw("警戒"), etb(soldier(1)), endStep(E.gain(1))])),
   g(cr("hz71", "深淵の書記官", "{3}{U}", "スピリット", 2, 4, "U", [kw("飛行"), etb(E.draw(1)), upkeep(E.lookTop())])),
-  g(cr("hz72", "黄泉の使い", "{3}{B}", "ゾンビ", 3, 3, "U", [kw("威迫"), etb(E.ret("hand"), T.gyCre)])),
+  g(cr("hz72", "黄泉の使い", "{3}{B}", "ゾンビ", 3, 3, "U", [kw("威圧"), etb(E.ret("hand"), T.gyCre)])),
   g(cr("hz73", "炎門の巨人", "{4}{R}", "巨人", 5, 4, "U", [kw("トランプル"), etb(E.dmg(2), T.opp)])),
   g(cr("hz74", "森門の巨獣", "{4}{G}", "ビースト", 5, 5, "U", [kw("到達"), etb(E.ramp(1))])),
   g(cr("hz75", "秘蔵庫の主", "{2}{W}{B}", "スピリット・祖霊", 3, 3, "R", [kw("飛行"), offering(2, SPIRIT), once(onSacrifice()(E.draw(1)))])),

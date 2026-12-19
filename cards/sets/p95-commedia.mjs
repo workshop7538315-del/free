@@ -42,7 +42,7 @@ export const COMMEDIA = [
   // ================================================================ 秘蔵庫の役者:【悲劇】(黒赤)
   tagged(cr("cm05", "嘆きのインナモラータ", "{B}", "役者・恋人", 1, 1, "U", [entrata(2, TRAGEDY), etb([E.lose(1), E.gain(1)]), act({ sacSelf: true }, [E.lose(1), E.gain(1)])])),
   tagged(cr("cm06", "血涙のインナモラート", "{1}{R}", "役者・恋人", 2, 1, "U", [entrata(2, TRAGEDY), etb(E.dmg(1), T.any), act({ sacSelf: true }, E.dmg(1), T.any)])),
-  tagged(cr("cm07", "黒仮面のプルチネッラ", "{2}{B}{R}", "役者", 4, 3, "R", [entrata(3, TRAGEDY), releaseSummon(5, CREATURES), kw("威迫"), etb(E.sac())])),
+  tagged(cr("cm07", "黒仮面のプルチネッラ", "{2}{B}{R}", "役者", 4, 3, "R", [entrata(3, TRAGEDY), releaseSummon(5, CREATURES), kw("威圧"), etb(E.sac())])),
   tagged(cr("cm08", "悲劇の歌姫", "{4}{B}{B}", "役者・歌手", 5, 5, "M", [entrata(5, TRAGEDY), releaseSummon(8, CREATURES), kw("飛行"), onSacrifice()(E.lose(1))], { flavor: "「拍手は要らないわ。すすり泣きだけ置いていって」──悲劇の歌姫" })),
 
   // ================================================================ 秘蔵庫の役者:【喜劇】(赤)
@@ -72,7 +72,7 @@ export const COMMEDIA = [
   tagged(ench("cm26", "生け贄の舞台", "{2}{B}", "U", [act({ mana: "{1}", sac: {} }, E.draw(1))])),
   tagged(ins("cm27", "終幕の刃", "{B}{R}", "C", spell([E.destroy(), E.applause(TRAGEDY, 1)], T.creF({ maxPower: 3 })))),
   tagged(sor("cm28", "端役の群れ", "{2}{B}", "C", spell(extra(3)))),
-  tagged(cr("cm29", "黒衣の演出家", "{2}{B}{R}", "眷属・シャーマン", 3, 2, "R", [selfIf(applause(TRAGEDY, 3), 2, 2, ["威迫"]), once(onSacrifice()(E.dmg(1), T.any))])),
+  tagged(cr("cm29", "黒衣の演出家", "{2}{B}{R}", "眷属・シャーマン", 3, 2, "R", [selfIf(applause(TRAGEDY, 3), 2, 2, ["威圧"]), once(onSacrifice()(E.dmg(1), T.any))])),
   tagged(ins("cm38", "幕引きの一撃", "{2}{B}", "U", spell([E.destroy(), { ...E.draw(1), if: applause(TRAGEDY, 3) }], T.cre))),
   tagged(cr("cm37", "劇場の亡霊", "{3}{B}", "眷属・スピリット", 2, 3, "C", [kw("飛行"), dies(E.applause(TRAGEDY, 2))])),
 

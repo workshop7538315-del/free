@@ -258,7 +258,7 @@ export function BattleBoard({ game: g, human, result, onRematch, onExit, decks, 
 
   const onPlayer = (id: PlayerId) => {
     if (d?.kind === "attackTarget") {
-      if (id === CPU) answer(-1);
+      if (id === CPU && d.player) answer(-1);
       return;
     }
     if (d?.kind !== "target") return;
@@ -293,7 +293,7 @@ export function BattleBoard({ game: g, human, result, onRematch, onExit, decks, 
 
   const me = g.players[ME];
   const cpu = g.players[CPU];
-  const playerTargetable = (id: PlayerId) => (d?.kind === "attackTarget" && id === CPU) || (d?.kind === "target" && d.options.some((r) => r.kind === "player" && r.id === id));
+  const playerTargetable = (id: PlayerId) => (d?.kind === "attackTarget" && d.player && id === CPU) || (d?.kind === "target" && d.options.some((r) => r.kind === "player" && r.id === id));
   // 手札の扇:中央からの位置(--t)と、枚数に応じた重なり(--ov)
   const fan = (i: number, n: number) => ({ "--t": i - (n - 1) / 2 } as React.CSSProperties);
   const fanStyle = (n: number, big = false) => {
@@ -1251,12 +1251,17 @@ function Prompt({ g, d, selected, blocks, blocker, chosen, num, setNum, setChose
     case "attackTarget":
       return (
         <>
-          <p className="prompt-text">{g.find(d.attacker)?.card.name}の攻撃先を選んでください。相手のライフか、相手のタップしているクリーチャーに攻撃できます。</p>
-          <div className="prompt-actions">
-            <button type="button" className="btn btn-primary" onClick={() => answer(-1)}>
-              相手プレイヤーに攻撃
-            </button>
-          </div>
+          <p className="prompt-text">
+            {g.find(d.attacker)?.card.name}の攻撃先を、相手のクリーチャーから選んでください。
+            {d.player ? "相手プレイヤーにも直接攻撃できます。" : "相手の場にクリーチャーがいるので、直接攻撃はできません。"}
+          </p>
+          {d.player && (
+            <div className="prompt-actions">
+              <button type="button" className="btn btn-primary" onClick={() => answer(-1)}>
+                相手プレイヤーに直接攻撃
+              </button>
+            </div>
+          )}
         </>
       );
     case "blockers": {

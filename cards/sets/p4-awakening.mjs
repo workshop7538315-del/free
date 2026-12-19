@@ -48,7 +48,7 @@ export const AWAKENING = tagAll("紋章", [
   cr("aw32", "刻印の司書", "{U}{B}", "人間・ウィザード", 1, 3, "U", [crest(upkeep(E.mill(2, "opp")))]),
   cr("aw33", "炎樹の紋章獣", "{R}{G}", "エレメンタル", 3, 3, "C", [kw("速攻"), crest(manaEnter(E.dmgOpp(1)))]),
   cr("aw34", "夜明けの刻印鳥", "{W}{U}", "鳥", 2, 2, "C", [kw("飛行"), crest(lord(all, 0, 0, ["警戒"], false))]),
-  cr("aw35", "冥炎の紋章鬼", "{B}{R}", "デーモン", 3, 2, "U", [kw("威迫"), crest(allyDies(E.dmgOpp(1)))]),
+  cr("aw35", "冥炎の紋章鬼", "{B}{R}", "デーモン", 3, 2, "U", [kw("威圧"), crest(allyDies(E.dmgOpp(1)))]),
   cr("aw36", "五刻の王", "{W}{U}{B}{R}{G}", "人間・王", 4, 4, "M", [kw("飛行", "警戒"), crest(lord(all, 1, 1, undefined, false))]),
   cr("aw37", "顕現の大司祭", "{2}{G}{U}", "マーフォーク・シャーマン", 3, 4, "R", [etb(E.manifest(4))]),
   // 欠色

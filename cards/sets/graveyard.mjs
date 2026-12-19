@@ -8,7 +8,7 @@ export const GRAVEYARD = tagAll("墓地", [
   cr("grv02", "這い出る屍", "{1}{B}", "ゾンビ", 2, 2, "C", [selfIf(TH, 2, 1)]),
   sor("grv03", "墓の囁き", "{B}", "C", spell([E.mill(3, "you"), E.draw(1)])),
   sor("grv04", "冥界からの帰還", "{2}{B}{B}", "U", [spell(E.ret("battlefield"), T.gyCre), flashback("{4}{B}{B}")]),
-  cr("grv05", "骨の巨像", "{6}{B}", "ゾンビ・巨人", 6, 6, "R", [kw("威迫"), free(TH)]),
+  cr("grv05", "骨の巨像", "{6}{B}", "ゾンビ・巨人", 6, 6, "R", [kw("威圧"), free(TH)]),
   ins("grv06", "屍肉の宴", "{1}{B}", "C", [spell(E.pump(-2, -2), T.cre), flashback("{3}{B}")]),
   cr("grv07", "墓所の大司祭", "{3}{B}", "人間・クレリック", 3, 4, "U", [etb([unless(TH, E.shrink(2)), iff(TH, E.destroy())], T.opp)]),
   sor("grv09", "記憶の洪水", "{1}{U}", "C", spell(E.mill(5, "opp"))),
