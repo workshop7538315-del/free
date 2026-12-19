@@ -1628,7 +1628,8 @@ export class Game {
     if (this.sorcerySpeed(p))
       for (const o of pl.battlefield) {
         const eq = abilityOf(o.card, "equip");
-        if (eq && !o.merged && this.creatures(p).some((c) => c.uid !== o.attachedTo) && this.canPay(p, eq.cost)) out.push({ type: "equip", uid: o.uid });
+        // 実行時と同じ条件で装備先を探す(対象にとれないクリーチャーしかいないと、何も起きない選択肢が出続ける)
+        if (eq && !o.merged && this.canPay(p, eq.cost) && this.targetOptions({ t: "creature", who: "you" }, p).some((r) => r.kind === "obj" && r.uid !== o.attachedTo)) out.push({ type: "equip", uid: o.uid });
       }
     for (const o of pl.battlefield)
       abilitiesOf(o.card).forEach((a, i) => {
