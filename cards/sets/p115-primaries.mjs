@@ -72,23 +72,23 @@ export const PRIMARIES = [
   tagged(ins("pc30", "霧隠れ", "{1}{U}", "C", spell([E.tap(), E.draw(1)], T.opp))),
 
   // ================================================================ 緑:ファッティ(すべてマナ総量11以上。軽い3枚のサポートを除く)
-  tagged(cr("pc31", "緑の守護者 ヴェルドグラン", "{12}{G}{G}{G}", "神・守護者", 15, 15, "M", [
+  tagged(cr("pc31", "緑の守護者 ヴェルドグラン", "{15}{G}{G}{G}", "神・守護者", 15, 15, "M", [
     primaryDown("G"),
     costDown({ n: 5, if: { manaMV: 30 } }),
     kw("トランプル"),
     etb(E.duelSelf(), T.opp),
   ], { flavor: "「燃えた森も、腐った森も、また生える。それだけのことだ」" })),
-  tagged(cr("pc32", "焼け跡の大樹", "{9}{G}{G}", "ツリーフォーク", 11, 11, "R", [primaryDown("G"), kw("到達"), crest(discount(HUGE, 1))], {
+  tagged(cr("pc32", "焼け跡の大樹", "{12}{G}{G}", "ツリーフォーク", 11, 11, "R", [primaryDown("G"), kw("到達"), crest(discount(HUGE, 1))], {
     flavor: "赤の守護者が倒れた場所には、灰しか残らなかった。百年後、そこに最初の芽が出た。",
   })),
-  tagged(cr("pc33", "地鳴りの巨亀", "{9}{G}{G}", "カメ", 8, 14, "U", [primaryDown("G"), dye(E.extraCharge(1))])),
-  tagged(cr("pc34", "黄金郷の山崩し", "{9}{G}{G}", "巨人", 10, 10, "U", [primaryDown("G"), costDown({ n: 3, if: "pioneeredGame" }), buried(4)])),
-  tagged(cr("pc35", "原色の巨獣", "{10}{G}{G}", "ビースト", 12, 12, "C", [primaryDown("G"), costDown({ per: { count: "perm", filter: { type: "クリーチャー", minPower: 4 } }, mult: 2 }), kw("トランプル")])),
-  tagged(cr("pc36", "森喰らいの大蛇", "{10}{G}", "ヘビ", 11, 9, "C", [primaryDown("G"), costDown({ per: { count: "graveyardCreatures" } }), kw("トランプル")])),
-  tagged(cr("pc37", "苔の巨人", "{8}{G}{G}{G}", "巨人", 9, 9, "C", [primaryDown("G"), dye(E.draw(1))])),
-  tagged(cr("pc38", "大角の群れ長", "{9}{G}{G}", "ビースト", 10, 8, "C", [primaryDown("G"), kw("トランプル"), dye(E.ramp(1))])),
-  tagged(cr("pc39", "根張りの巨像", "{10}{G}{G}", "ツリーフォーク", 11, 12, "C", [primaryDown("G"), kw("到達"), crest(lord({ type: "クリーチャー", color: "G" }, 0, 0, ["トランプル"], false))])),
-  tagged(cr("pc40", "雷鳴の巨牛", "{11}{G}{G}", "ビースト", 13, 13, "C", [primaryDown("G"), costDown({ n: 2, if: "buriedInMana" }), kw("速攻", "トランプル")])),
+  tagged(cr("pc33", "地鳴りの巨亀", "{12}{G}{G}", "カメ", 8, 14, "U", [primaryDown("G"), dye(E.extraCharge(1))])),
+  tagged(cr("pc34", "黄金郷の山崩し", "{12}{G}{G}", "巨人", 10, 10, "U", [primaryDown("G"), costDown({ n: 3, if: "pioneeredGame" }), buried(4)])),
+  tagged(cr("pc35", "原色の巨獣", "{13}{G}{G}", "ビースト", 12, 12, "C", [primaryDown("G"), costDown({ per: { count: "perm", filter: { type: "クリーチャー", minPower: 4 } }, mult: 2 }), kw("トランプル")])),
+  tagged(cr("pc36", "森喰らいの大蛇", "{13}{G}", "ヘビ", 11, 9, "C", [primaryDown("G"), costDown({ per: { count: "graveyardCreatures" } }), kw("トランプル")])),
+  tagged(cr("pc37", "苔の巨人", "{11}{G}{G}{G}", "巨人", 9, 9, "C", [primaryDown("G"), dye(E.draw(1))])),
+  tagged(cr("pc38", "大角の群れ長", "{12}{G}{G}", "ビースト", 10, 8, "C", [primaryDown("G"), kw("トランプル"), dye(E.ramp(1))])),
+  tagged(cr("pc39", "根張りの巨像", "{13}{G}{G}", "ツリーフォーク", 11, 12, "C", [primaryDown("G"), kw("到達"), crest(lord({ type: "クリーチャー", color: "G" }, 0, 0, ["トランプル"], false))])),
+  tagged(cr("pc40", "雷鳴の巨牛", "{14}{G}{G}", "ビースト", 13, 13, "C", [primaryDown("G"), costDown({ n: 2, if: "buriedInMana" }), kw("速攻", "トランプル")])),
   // サポート:軽い3枚
   tagged(sor("pc41", "大地の呼び声", "{1}{G}", "C", spell([{ ...E.ramp(1), unless: { primary: "G", n: 5 } }, { ...E.ramp(2), if: { primary: "G", n: 5 } }]))),
   tagged(ins("pc42", "巨体への祝福", "{G}", "C", spell([{ ...E.pump(2, 2, ["トランプル"]), unless: { primary: "G", n: 5 } }, { ...E.pump(5, 5, ["トランプル"]), if: { primary: "G", n: 5 } }], T.you))),
