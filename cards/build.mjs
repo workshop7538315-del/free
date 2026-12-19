@@ -414,8 +414,8 @@ function tune(id, cards) {
     if (outCards[cid] < 0) throw new Error(`${id}: ${cid} の枚数がマイナスになります`);
     if (outCards[cid] === 0) delete outCards[cid];
   }
-  const total = Object.values(outCards).reduce((a, b) => a + b, 0);
-  if (total !== 40) throw new Error(`${id}: 調整後のデッキが${total}枚です`);
+  const sum = (l) => Object.values(l).reduce((a, b) => a + b, 0);
+  if (sum(outCards) !== sum(cards)) throw new Error(`${id}: 調整で枚数が${sum(cards)}枚から${sum(outCards)}枚に変わります`);
   return outCards;
 }
 
