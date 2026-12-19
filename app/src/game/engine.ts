@@ -280,7 +280,10 @@ export type Decision =
   | { kind: "yesno"; prompt: string; reason: "may" | "burn" | "kicker" | "lookTop" | "mulligan" | "reclaim" | "blessing" | "learn" | "learnDiscard" | "altCost" | "trap" | "ward"; obj?: Obj; subject?: Obj }
   | { kind: "number"; prompt: string; min: number; max: number; reason?: "x" | "burn"; obj?: Obj }
   | { kind: "chooseCards"; prompt: string; options: number[]; count: number; reason: "discard" | "burn" | "reclaim" | "erode" | "sacrifice" | "bottom" | "tutor" | "sacCost" | "veil" | "pioneerBase" | "heist" | "muster" | "dig" | "shatter" | "tuck" | "rotate" | "dragon" | "dragonBase" | "altTap" | "manaToGrave" | "underToVault" | "underToHand" | "quest" | "setTrap" | "regrow" | "seek" | "foxCover" | "lesson" | "produceDiscard" | "legend" | "pick" }
+  /** 攻撃するクリーチャーを1体選ぶ(答えは [uid]。空なら戦闘を終える) */
   | { kind: "attackers"; options: number[] }
+  /** 攻撃先を選ぶ(答えは相手のタップしているクリーチャーの uid か、プレイヤーなら -1) */
+  | { kind: "attackTarget"; attacker: number; options: number[] }
   /** モード呪文:選択肢から1つ選ぶ(答えは番号) */
   | { kind: "mode"; prompt: string; options: string[]; source: Obj; modes: SpellMode[] }
   /** 純色払いで支払う色を選ぶ */
@@ -500,7 +503,8 @@ export class Game {
   step: Step = "setup";
   log: LogEntry[] = [];
   winner: PlayerId | null | undefined = undefined;
-  combat: { attackers: number[]; blocks: BlockAnswer } | null = null;
+  /** 戦闘(1体ずつ攻撃する。target は攻撃先のクリーチャー。なければプレイヤー) */
+  combat: { attackers: number[]; blocks: BlockAnswer; target?: number } | null = null;
   /** 質問待ちのプレイヤー(画面表示用) */
   waitingFor: PlayerId | null = null;
   private rng: () => number;
@@ -1163,6 +1167,8 @@ export class Game {
     for (const a of abilitiesOf(o.card)) if (a.a === "kw") set.add(a.kw);
     for (const a of this.galvasGains(o)) if (a.a === "kw") set.add(a.kw);
     for (const m of this.allMods(o)) for (const k of m.kw) set.add(k);
+    // 防衛か到達を持つクリーチャーは、ブロッカーも持つ
+    if (set.has("防衛") || set.has("到達") || set.has("鉄壁")) set.add("ブロッカー");
     // 誘花竜 フロース フラックス:下に1枚以上重なっていれば接死
     if (o.zone === "battlefield" && (o.under?.length ?? 0) >= 1 && abilityOf(o.card, "flos")) set.add("接死");
     return set;
@@ -1196,6 +1202,8 @@ export class Game {
 
   canBlock(blocker: Obj, attacker: Obj): boolean {
     if (blocker.tapped || !isCreatureCard(blocker.card) || this.isPacified(blocker) || this.hasKw(blocker, "ブロックできない")) return false;
+    // ブロックできるのはブロッカーだけ(デュエマ式)
+    if (!this.hasKw(blocker, "ブロッカー")) return false;
     if (this.hasKw(attacker, "飛行") && !this.hasKw(blocker, "飛行") && !this.hasKw(blocker, "到達")) return false;
     if (this.hasKw(attacker, "天翔") && !this.hasKw(blocker, "天翔")) return false;
     // 元のパワーが N 以下のクリーチャーしかブロックできない(第11.5弾。修整は見ない)
@@ -5380,69 +5388,84 @@ export class Game {
           o.tapped = false;
           this.addLog(`${o.card.name}がアンタップした`, o.controller);
         }
-    const candidates = this.creatures(p).filter((o) => this.canAttack(o));
-    if (candidates.length === 0) return;
-    this.step = "attack";
-    this.update();
-    const chosen = await this.ask<number[]>(p, { kind: "attackers", options: candidates.map((o) => o.uid) });
-    const attackers = candidates.filter((o) => chosen?.includes(o.uid));
-    if (attackers.length === 0) return;
-    for (const o of attackers) if (!this.hasKw(o, "警戒")) o.tapped = true;
-    for (const o of attackers) o.attackedThisTurn = true;
-    this.combat = { attackers: attackers.map((o) => o.uid), blocks: {} };
-    this.players[p].attackersThisTurn = Math.max(this.players[p].attackersThisTurn, attackers.length);
-    // 喜劇:赤か白のクリーチャー2体以上で攻撃したとき
-    const comic = attackers.filter((o) => this.colorsOf(o).some((x) => x === "R" || x === "W")).length;
+    // 1体ずつ攻撃する(デュエマ式)。攻撃先はプレイヤーか、相手のタップしているクリーチャー
+    const attackedNow = new Set<number>();
+    const allAttackers: Obj[] = [];
+    while (this.winner === undefined) {
+      const candidates = this.creatures(p).filter((o) => this.canAttack(o) && !attackedNow.has(o.uid));
+      if (candidates.length === 0) break;
+      this.step = "attack";
+      this.combat = null;
+      this.update();
+      const chosen = await this.ask<number[]>(p, { kind: "attackers", options: candidates.map((o) => o.uid) });
+      const a = candidates.find((o) => o.uid === chosen?.[0]);
+      if (!a) break;
+      const foes = this.creatures(d).filter((o) => o.tapped && !this.galvasIncomplete(o));
+      let target: Obj | undefined;
+      if (foes.length) {
+        const t = await this.ask<number>(p, { kind: "attackTarget", attacker: a.uid, options: foes.map((o) => o.uid) });
+        target = foes.find((o) => o.uid === t);
+      }
+      attackedNow.add(a.uid);
+      allAttackers.push(a);
+      await this.oneAttack(a, target);
+      this.combat = null;
+    }
+    this.players[p].attackersThisTurn = Math.max(this.players[p].attackersThisTurn, allAttackers.length);
+    // 喜劇:このターンに赤か白のクリーチャー2体以上で攻撃したとき
+    const comic = allAttackers.filter((o) => this.colorsOf(o).some((x) => x === "R" || x === "W")).length;
     if (comic >= 2) this.gainApplause(p, "喜劇", comic >= 3 ? 2 : 1, true);
-    this.addLog(`${attackers.map((o) => o.card.name).join("、")}で攻撃した`, p);
-    this.queueTriggers("attacks", attackers);
-    // 装備しているクリーチャーが攻撃するたび(第15弾のレッスン)
-    for (const a of attackers) this.queueTriggers("equippedAttacks", this.players[p].battlefield.filter((o) => o.attachedTo === a.uid));
-    // 自分のクリーチャーが攻撃するたび(任務など)
-    for (const a of attackers)
-      for (const src of this.sources(p))
-        for (const ab of this.activeAbilities(src))
-          if (ab.a === "trigger" && ab.on === "allyAttacks" && matchFilter(a.card, ab.filter, this.colorsOf(a))) this.pendingTriggers.push({ obj: src, ability: ab, controller: p });
-    // 対戦相手のクリーチャーが攻撃するたび(攻撃された側の誘発。攻撃したクリーチャー1体ごと)
-    for (let i = 0; i < attackers.length; i++) this.queueTriggers("oppAttack", this.sources(this.other(p)));
-    await this.priorityStep();
+  }
 
-    // ブロック
+  /** 1体の攻撃:攻撃 → ブロック → ダメージ */
+  private async oneAttack(a: Obj, target: Obj | undefined) {
+    const p = this.active;
+    const d = this.other(p);
+    if (!this.hasKw(a, "警戒")) a.tapped = true;
+    a.attackedThisTurn = true;
+    this.combat = { attackers: [a.uid], blocks: {}, target: target?.uid };
+    this.addLog(target ? `${a.card.name}で${target.card.name}に攻撃した` : `${a.card.name}で${this.players[d].name}に攻撃した`, p);
+    this.queueTriggers("attacks", [a]);
+    // 装備しているクリーチャーが攻撃するたび(第15弾のレッスン)
+    this.queueTriggers("equippedAttacks", this.players[p].battlefield.filter((o) => o.attachedTo === a.uid));
+    // 自分のクリーチャーが攻撃するたび(任務など)
+    for (const src of this.sources(p))
+      for (const ab of this.activeAbilities(src))
+        if (ab.a === "trigger" && ab.on === "allyAttacks" && matchFilter(a.card, ab.filter, this.colorsOf(a))) this.pendingTriggers.push({ obj: src, ability: ab, controller: p });
+    // 対戦相手のクリーチャーが攻撃するたび(攻撃された側の誘発)
+    this.queueTriggers("oppAttack", this.sources(d));
+    await this.priorityStep();
+    if (this.winner !== undefined || a.zone !== "battlefield") return;
+
+    // ブロック(ブロッカーだけ。ブロックしたブロッカーはタップする)
     this.step = "block";
-    const alive = () => this.combat!.attackers.map((u) => this.find(u)).filter((o): o is Obj => !!o && o.zone === "battlefield");
-    const blockers = this.creatures(d).filter((b) => alive().some((a) => this.canBlock(b, a)));
-    if (blockers.length > 0 && alive().length > 0) {
-      const ans = await this.ask<BlockAnswer>(d, { kind: "blockers", attackers: alive().map((o) => o.uid), blockers: blockers.map((o) => o.uid) });
-      this.combat.blocks = this.validateBlocks(ans ?? {}, alive(), blockers);
-      const desc = Object.entries(this.combat.blocks)
-        .filter(([, bs]) => bs.length)
-        .map(([a, bs]) => `${this.find(Number(a))?.card.name}を${bs.map((b) => this.find(b)?.card.name).join("と")}`)
-        .join("、");
-      if (desc) this.addLog(`${desc}でブロックした`, d);
-      // ブロックするたび(任務など)
-      const blocked = [...new Set(Object.values(this.combat.blocks).flat())].map((u) => this.find(u)).filter((o): o is Obj => !!o);
-      this.queueTriggers("blocks", blocked);
-      for (const b of blocked)
-        for (const src of this.sources(d))
-          for (const ab of this.activeAbilities(src))
-            if (ab.a === "trigger" && ab.on === "allyBlocks" && matchFilter(b.card, ab.filter, this.colorsOf(b))) this.pendingTriggers.push({ obj: src, ability: ab, controller: d });
+    const blockers = this.creatures(d).filter((b) => this.canBlock(b, a));
+    if (blockers.length >= this.minBlockers(a)) {
+      const ans = await this.ask<BlockAnswer>(d, { kind: "blockers", attackers: [a.uid], blockers: blockers.map((o) => o.uid) });
+      this.combat.blocks = this.validateBlocks(ans ?? {}, [a], blockers);
+      const bs = (this.combat.blocks[a.uid] ?? []).map((u) => this.find(u)).filter((o): o is Obj => !!o);
+      if (bs.length) {
+        for (const b of bs) b.tapped = true;
+        this.addLog(`${a.card.name}を${bs.map((b) => b.card.name).join("と")}でブロックした`, d);
+        // ブロックするたび(任務など)
+        this.queueTriggers("blocks", bs);
+        for (const b of bs)
+          for (const src of this.sources(d))
+            for (const ab of this.activeAbilities(src))
+              if (ab.a === "trigger" && ab.on === "allyBlocks" && matchFilter(b.card, ab.filter, this.colorsOf(b))) this.pendingTriggers.push({ obj: src, ability: ab, controller: d });
+      }
     }
     await this.priorityStep();
+    if (this.winner !== undefined) return;
 
     // ダメージ
     this.step = "damage";
     // 誘花竜 フロース フラックス(下に2枚以上):これと戦闘したクリーチャーを覚えておく
+    const foes = [...this.blockersInCombat(), ...(target && !(a.uid in this.combat.blocks) && target.zone === "battlefield" ? [target] : [])];
     const flosFoes: [Obj, Obj][] = [];
-    for (const [a, bs] of Object.entries(this.combat.blocks)) {
-      const att = this.find(Number(a));
-      if (!att) continue;
-      for (const bu of bs) {
-        const b = this.find(bu);
-        if (!b) continue;
-        for (const [x, y] of [[att, b], [b, att]] as [Obj, Obj][]) if (abilityOf(x.card, "flos") && (x.under?.length ?? 0) >= 2) flosFoes.push([x, y]);
-      }
-    }
-    const anyFirst = [...alive(), ...this.blockersInCombat()].some((o) => this.hasKw(o, "先制攻撃") || this.hasKw(o, "二段攻撃"));
+    for (const y of foes)
+      for (const [x, z] of [[a, y], [y, a]] as [Obj, Obj][]) if (abilityOf(x.card, "flos") && (x.under?.length ?? 0) >= 2) flosFoes.push([x, z]);
+    const anyFirst = [a, ...foes].some((o) => o.zone === "battlefield" && (this.hasKw(o, "先制攻撃") || this.hasKw(o, "二段攻撃")));
     if (anyFirst) {
       this.combatDamage(true);
       this.checkState();
@@ -5456,7 +5479,6 @@ export class Game {
       await this.flosCheck(f);
     }
     await this.priorityStep();
-    this.combat = null;
   }
 
   private blockersInCombat(): Obj[] {
@@ -5505,9 +5527,13 @@ export class Game {
       const blockers = (this.combat.blocks[uid] ?? []).map((u) => this.find(u)).filter((o): o is Obj => !!o && o.zone === "battlefield");
       if (dealsNow(a)) {
         let remaining = this.power(a);
-        if (!blocked) hits.push({ src: a, to: d, n: remaining });
+        const tgt = this.combat.target !== undefined ? this.find(this.combat.target) : undefined;
+        if (!blocked && this.combat.target !== undefined) {
+          // クリーチャーへの攻撃:お互いにダメージを与え合う(いなくなっていたら何も起きない)
+          if (tgt && tgt.zone === "battlefield") hits.push({ src: a, to: tgt, n: remaining });
+        } else if (!blocked) hits.push({ src: a, to: d, n: remaining });
         else if (blockers.length === 0) {
-          if (this.hasKw(a, "トランプル")) hits.push({ src: a, to: d, n: remaining });
+          if (this.hasKw(a, "トランプル") && this.combat.target === undefined) hits.push({ src: a, to: d, n: remaining });
         } else {
           const trample = this.hasKw(a, "トランプル");
           const deathtouch = this.hasKw(a, "接死");
@@ -5519,10 +5545,15 @@ export class Game {
             if (n > 0) hits.push({ src: a, to: b, n });
             remaining -= n;
           });
-          if (trample && remaining > 0) hits.push({ src: a, to: d, n: remaining });
+          if (trample && remaining > 0 && this.combat.target === undefined) hits.push({ src: a, to: d, n: remaining });
         }
       }
       for (const b of blockers) if (dealsNow(b)) hits.push({ src: b, to: a, n: this.power(b) });
+      // 攻撃されたクリーチャーも攻撃クリーチャーにダメージを与える
+      if (!blocked && this.combat.target !== undefined) {
+        const tgt = this.find(this.combat.target);
+        if (tgt && tgt.zone === "battlefield" && dealsNow(tgt)) hits.push({ src: tgt, to: a, n: this.power(tgt) });
+      }
     }
     const toPlayer: Record<number, number> = {};
     for (const h of hits) {

@@ -2855,3 +2855,311 @@ button.applause:focus-visible { outline: 2px solid var(--accent); outline-offset
   min-width: 0;
   max-width: 100%;
 }
+
+/* ======================================================== 対戦画面の改修(PC案A・スマホ案B):卓の配色・カード形・扇の手札 */
+/* 卓:いつも暗い配色(サイトのダークモードの色に、ハイライトを金色に) */
+.battle {
+  --bg: #12161e;
+  --surface: #161e2e;
+  --surface-2: #1d2536;
+  --ink: #e8ecf4;
+  --muted: #9aa6bd;
+  --line: #2f3a52;
+  --accent: #ffd36a;
+  --accent-ink: #2a2208;
+  --danger: #ff8b7e;
+  --ok: #7fcf96;
+  --mana-B: #6b6178;
+  --mana-generic: #6b7180;
+  --pip-ring: rgba(0, 0, 0, 0.5);
+  color: var(--ink);
+}
+.battle-main {
+  background: #121826;
+  border-color: #2b3650;
+}
+.battle-side {
+  color: var(--ink);
+}
+.battle .field {
+  min-height: 9.5rem;
+  align-items: center;
+  justify-content: center;
+  border: 1px solid #2b3650;
+  background: #1b2335;
+}
+.battle .field.is-cpu {
+  background: #1f2235;
+}
+.battle .field.is-me {
+  background: #1b2537;
+}
+
+/* カード:トレカと同じ縦長(63:88)。中は羊皮紙色で、文字は濃い色 */
+.battle .mini {
+  --ink: #1d2230;
+  --muted: #5a6274;
+  --pip-ring: rgba(27, 33, 48, 0.35);
+  width: 5.75rem;
+  min-height: 0;
+  aspect-ratio: 63 / 88;
+  padding: 0.35rem 0.4rem;
+  border-width: 3px;
+  border-radius: 9px;
+  background-image: linear-gradient(#f7f3e8, #f7f3e8), var(--frame);
+  color: var(--ink);
+  box-shadow: 0 4px 10px rgba(0, 0, 0, 0.45);
+  overflow: hidden;
+}
+.battle .mini .mini-head {
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 0.2rem;
+}
+.battle .mini .mini-name {
+  font-size: var(--step--2);
+  -webkit-line-clamp: 3;
+}
+.battle .mini .mini-pt {
+  font-size: var(--step-0);
+  font-weight: 700;
+}
+.battle .mini .mini-pt.is-buffed { color: #1f7a3c; }
+.battle .mini .mini-pt.is-damaged { color: #b3261e; }
+.battle .mini .mini-under {
+  color: #1d2230;
+}
+/* タップは横に倒す(デュエマ式:タップしているクリーチャーは攻撃されうる) */
+.battle .field .mini.is-tapped {
+  transform: rotate(90deg);
+  margin-inline: 1.2rem;
+  opacity: 0.92;
+}
+.battle .field .mini.is-tapped.fx-enter,
+.battle .field .mini.is-tapped {
+  animation: ui-tap90 0.4s cubic-bezier(0.76, 0, 0.25, 0.97) both;
+}
+@keyframes ui-tap90 {
+  0%   { transform: none; }
+  70%  { transform: rotate(98deg); }
+  100% { transform: rotate(90deg); }
+}
+.battle .is-actionable { box-shadow: 0 0 0 3px color-mix(in srgb, var(--accent) 70%, transparent), 0 4px 10px rgba(0, 0, 0, 0.45); }
+.battle .is-selected { box-shadow: 0 0 0 3px var(--accent), 0 10px 22px rgba(0, 0, 0, 0.55); }
+.battle .mini.is-attacking { outline: 3px solid var(--danger); outline-offset: 2px; }
+.battle .mini.is-blocking { outline: 3px solid #8fb0e8; outline-offset: 2px; }
+
+/* 中央の帯:フェーズとボタン */
+.battle .center {
+  background: #1b2335;
+  border: 1px solid #2b3650;
+}
+.battle .prompt .btn-primary {
+  background: var(--accent);
+  color: var(--accent-ink);
+  border-color: var(--accent);
+}
+
+/* 手札:扇(なだらかな弧)。中央ほど高く、端ほど低く外へ傾ける */
+.hand-fan {
+  justify-content: center;
+  flex-wrap: nowrap;
+  overflow: visible;
+  gap: 0;
+  padding: 1.5rem 0.5rem 0.75rem;
+}
+.hand-fan .fan-slot {
+  position: relative;
+  flex: none;
+  margin-left: calc(var(--ov, 0.5rem) * -1);
+  transform: translateY(calc(var(--t) * var(--t) * 3px)) rotate(calc(var(--t) * 4deg));
+  transform-origin: 50% 120%;
+  transition: transform 0.15s ease;
+}
+.hand-fan .fan-slot:first-child {
+  margin-left: 0;
+}
+.battle .hand-fan .mini {
+  width: 7rem;
+}
+.hand-fan .fan-slot:hover,
+.hand-fan .fan-slot:focus-within,
+.hand-fan .fan-slot:has(.is-selected) {
+  z-index: 5;
+  transform: translateY(-1.25rem) scale(1.08);
+}
+.battle .hand {
+  overflow: visible;
+}
+
+/* スマホ:手札は「手札」ボタンで開く */
+.hand-toggle-row {
+  display: flex;
+  justify-content: flex-end;
+}
+.hand-toggle {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.35rem;
+  min-height: 44px;
+  padding: 0 1rem;
+  border-radius: 999px;
+  font-weight: 700;
+}
+.hand-overlay {
+  position: fixed;
+  inset: 0;
+  z-index: 28;
+  display: flex;
+  flex-direction: column;
+  justify-content: flex-end;
+}
+.hand-overlay-bg {
+  position: absolute;
+  inset: 0;
+  border: 0;
+  background: rgba(6, 9, 16, 0.78);
+  cursor: pointer;
+}
+.hand-overlay-body {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  gap: 0.5rem;
+  max-height: 100dvh;
+  overflow-y: auto;
+  padding: 0.75rem 0.75rem calc(0.75rem + env(safe-area-inset-bottom));
+  pointer-events: none;
+}
+.hand-overlay-body > * {
+  pointer-events: auto;
+}
+.hand-overlay-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  color: var(--ink);
+}
+.hand-pick {
+  display: grid;
+  gap: 0.5rem;
+  padding: 0.75rem;
+  border-radius: 14px;
+  background: var(--surface-2);
+  border: 1px solid var(--line);
+}
+.hand-fan.is-big {
+  padding-top: 2rem;
+  padding-bottom: 1rem;
+}
+.battle .hand-fan.is-big .mini {
+  width: 6.4rem;
+}
+@media (max-width: 600px) {
+  .battle .mini {
+    width: 4.4rem;
+  }
+  .battle .mini .mini-name {
+    font-size: var(--step--3);
+  }
+  .battle .field {
+    min-height: 7rem;
+  }
+  .battle .field .mini.is-tapped {
+    margin-inline: 0.9rem;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .battle .field .mini.is-tapped { animation: none; }
+  .hand-fan .fan-slot { transition: none; }
+}
+/* 中央の帯は卓の上なので、文字は明るい色 */
+.battle .center {
+  color: var(--ink);
+}
+.battle .center .btn {
+  background: #24304a;
+  border-color: #4a5a80;
+  color: var(--ink);
+}
+.battle .center .btn-primary,
+.battle .center .btn-on {
+  background: var(--accent);
+  border-color: var(--accent);
+  color: var(--accent-ink);
+}
+.battle .stack {
+  background: #121826;
+}
+.battle .hand-fan .mini.in-hand {
+  width: 7rem;
+}
+.battle .hand-fan.is-big .mini.in-hand {
+  width: 6.5rem;
+}
+/* スマホでもカードは縦長。場は横に並べ(折り返し、2段を超えたら中でスクロール)、手札は扇 */
+@media (max-width: 600px) {
+  .battle.is-mobile .field {
+    display: flex;
+    flex-wrap: wrap;
+    align-content: center;
+    justify-content: center;
+    gap: 0.3rem;
+    grid-auto-rows: auto;
+    min-height: calc(5.1rem + 0.6rem);
+    max-height: calc(5.1rem * 2 + 1rem);
+    overflow-y: auto;
+  }
+  .battle.is-mobile .mini,
+  .battle.is-mobile .mini.in-hand {
+    display: flex;
+    flex-direction: column;
+    width: 3.65rem;
+    height: auto;
+    aspect-ratio: 63 / 88;
+    padding: 0.2rem 0.25rem;
+    border-width: 2px;
+    border-radius: 6px;
+  }
+  .battle.is-mobile .mini-head {
+    display: flex;
+    flex-direction: column;
+    gap: 0.1rem;
+  }
+  .battle.is-mobile .mini-name {
+    -webkit-line-clamp: 3;
+  }
+  .battle.is-mobile .mini-foot {
+    display: flex;
+    justify-content: flex-end;
+    margin-top: auto;
+  }
+  .battle.is-mobile .field .mini.is-tapped {
+    margin-inline: 0.75rem;
+  }
+  .battle.is-mobile .hand-cards.hand-fan {
+    display: flex;
+    max-height: none;
+    overflow: visible;
+    padding: 2rem 0.25rem 1rem;
+    grid-auto-rows: auto;
+  }
+  .battle.is-mobile .hand-fan.is-big .mini,
+  .battle.is-mobile .hand-fan.is-big .mini.in-hand {
+    width: 6.5rem;
+    padding: 0.35rem 0.4rem;
+    border-width: 3px;
+    font-size: var(--step--2);
+  }
+  .battle.is-mobile .hand-fan.is-big .mini-name {
+    font-size: var(--step--1);
+  }
+  .battle.is-mobile .hand-fan.is-big .mini-pt {
+    font-size: var(--step-0);
+  }
+}
+@media (max-width: 600px) {
+  .battle.is-mobile .hand-toggle-row { margin-top: auto; }
+  .battle.is-mobile .hand-fan.is-big .mini,
+  .battle.is-mobile .hand-fan.is-big .mini.in-hand { width: 6rem; }
+}

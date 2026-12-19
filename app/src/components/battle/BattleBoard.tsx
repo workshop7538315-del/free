@@ -170,6 +170,8 @@ export function BattleBoard({ game: g, human, result, onRematch, onExit, decks, 
   const [blocker, setBlocker] = useState<number | null>(null);
   const [chosen, setChosen] = useState<number[]>([]);
   const [num, setNum] = useState(0);
+  // スマホ:手札を開いている(画面下の「手札」ボタン)
+  const [handOpen, setHandOpen] = useState(false);
 
   // 質問が変わったら選択状態を戻す
   useEffect(() => {
@@ -179,6 +181,9 @@ export function BattleBoard({ game: g, human, result, onRematch, onExit, decks, 
     setChosen([]);
     if (d?.kind === "number") setNum(d.max);
     if (d?.kind !== "action") setSelected(null);
+    // スマホ:手札のカードを選ぶ場面では、手札を自動で開く
+    if (mobile && d && (d.kind === "chooseCards" || d.kind === "chooseSum") && d.options.some((u) => g.find(u)?.zone === "hand")) setHandOpen(true);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [d]);
 
   const answer = (a: unknown) => {
@@ -207,6 +212,11 @@ export function BattleBoard({ game: g, human, result, onRematch, onExit, decks, 
       openSheet({ kind: "card", uid: o.uid });
       return;
     }
+    pick(o);
+  };
+
+  /** 選ぶ場面でのクリック(場・手札共通) */
+  const pick = (o: Obj) => {
     if (!d) return;
     switch (d.kind) {
       case "action":
@@ -217,8 +227,12 @@ export function BattleBoard({ game: g, human, result, onRematch, onExit, decks, 
         if (r) answer(r);
         break;
       }
+      // デュエマ式:攻撃するクリーチャーは1体ずつ。選んだらすぐ攻撃先を選ぶ
       case "attackers":
-        if (d.options.includes(o.uid)) setAttackSel((s) => (s.includes(o.uid) ? s.filter((x) => x !== o.uid) : [...s, o.uid]));
+        if (d.options.includes(o.uid)) answer([o.uid]);
+        break;
+      case "attackTarget":
+        if (d.options.includes(o.uid)) answer(o.uid);
         break;
       case "blockers":
         if (d.blockers.includes(o.uid)) setBlocker((b) => (b === o.uid ? null : o.uid));
@@ -243,6 +257,10 @@ export function BattleBoard({ game: g, human, result, onRematch, onExit, decks, 
   };
 
   const onPlayer = (id: PlayerId) => {
+    if (d?.kind === "attackTarget") {
+      if (id === CPU) answer(-1);
+      return;
+    }
     if (d?.kind !== "target") return;
     const r = d.options.find((x) => x.kind === "player" && x.id === id);
     if (r) answer(r);
@@ -257,7 +275,9 @@ export function BattleBoard({ game: g, human, result, onRematch, onExit, decks, 
       case "target":
         return targetRefFor(o) ? "is-targetable" : "";
       case "attackers":
-        return attackSel.includes(o.uid) ? "is-selected" : d.options.includes(o.uid) ? "is-actionable" : "";
+        return d.options.includes(o.uid) ? "is-actionable" : "";
+      case "attackTarget":
+        return d.attacker === o.uid ? "is-selected" : d.options.includes(o.uid) ? "is-targetable" : "";
       case "blockers":
         if (blocker === o.uid) return "is-selected";
         if (d.blockers.includes(o.uid)) return Object.values(blocks).some((bs) => bs.includes(o.uid)) ? "is-assigned" : "is-actionable";
@@ -273,7 +293,18 @@ export function BattleBoard({ game: g, human, result, onRematch, onExit, decks, 
 
   const me = g.players[ME];
   const cpu = g.players[CPU];
-  const playerTargetable = (id: PlayerId) => d?.kind === "target" && d.options.some((r) => r.kind === "player" && r.id === id);
+  const playerTargetable = (id: PlayerId) => (d?.kind === "attackTarget" && id === CPU) || (d?.kind === "target" && d.options.some((r) => r.kind === "player" && r.id === id));
+  // 手札の扇:中央からの位置(--t)と、枚数に応じた重なり(--ov)
+  const fan = (i: number, n: number) => ({ "--t": i - (n - 1) / 2 } as React.CSSProperties);
+  const fanStyle = (n: number, big = false) => {
+    // 画面の幅に収まるように重ねる(PCは右の欄のぶんを引く)
+    const vw = typeof window === "undefined" ? 1280 : window.innerWidth;
+    const avail = mobile ? vw - 32 : Math.min(vw - 420, 900);
+    const card = mobile ? (big ? 104 : 72) : 112;
+    const ov = n <= 1 ? 0 : Math.max(-6, (n * card - avail) / (n - 1)) + 8;
+    return { "--ov": `${Math.round(ov)}px` } as React.CSSProperties;
+  };
+  const handSel = selected !== null && me.hand.some((o) => o.uid === selected) ? g.find(selected) : detail && detail.zone === "hand" ? detail : null;
 
   return (
     <FxContext.Provider value={fxOn}>
@@ -309,14 +340,27 @@ export function BattleBoard({ game: g, human, result, onRematch, onExit, decks, 
 
         <Field g={g} p={me} markOf={markOf} onCard={onCard} onLong={onLong} hoverOn={hoverOn} hoverOff={hoverOff} label="あなたの場" />
         <ManaRow p={me} markOf={markOf} onCard={onCard} onLong={onLong} />
-        <section className="hand" aria-label="あなたの手札">
-          <h3 className="zone-label">手札 {me.hand.length}枚</h3>
-          <div className="hand-cards">
-            {me.hand.map((o) => (
-              <MiniCard key={o.uid} g={g} o={o} mark={markOf(o)} onClick={() => onCard(o)} onLong={onLong} hoverOn={hoverOn} hoverOff={hoverOff} inHand />
-            ))}
+        {mobile ? (
+          <div className="hand-toggle-row">
+            <button type="button" className="btn btn-primary hand-toggle" onClick={() => setHandOpen(true)} aria-expanded={handOpen}>
+              手札 {me.hand.length}
+              <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round" aria-hidden="true">
+                <path d="M6 15l6-6 6 6" />
+              </svg>
+            </button>
           </div>
-        </section>
+        ) : (
+          <section className="hand" aria-label="あなたの手札">
+            <h3 className="zone-label">手札 {me.hand.length}枚</h3>
+            <div className="hand-cards hand-fan" style={fanStyle(me.hand.length)}>
+              {me.hand.map((o, i) => (
+                <span key={o.uid} className="fan-slot" style={fan(i, me.hand.length)}>
+                  <MiniCard g={g} o={o} mark={markOf(o)} onClick={() => onCard(o)} onLong={onLong} hoverOn={hoverOn} hoverOff={hoverOff} inHand />
+                </span>
+              ))}
+            </div>
+          </section>
+        )}
         {me.extra.length > 0 && !mobile && (
           <section className="hand extra-zone" aria-label="あなたの秘蔵庫">
             <h3 className="zone-label">
@@ -361,6 +405,63 @@ export function BattleBoard({ game: g, human, result, onRematch, onExit, decks, 
               </button>
             )}
           </span>
+        </div>
+      )}
+
+      {mobile && handOpen && (
+        <div className="hand-overlay" role="dialog" aria-label="あなたの手札">
+          <button type="button" className="hand-overlay-bg" aria-label="手札を閉じる" onClick={() => setHandOpen(false)} />
+          <div className="hand-overlay-body">
+            <div className="hand-overlay-head">
+              <strong>手札 {me.hand.length}枚</strong>
+              <button type="button" className="btn btn-quiet" onClick={() => setHandOpen(false)}>
+                閉じる
+              </button>
+            </div>
+            {d && d.kind !== "action" && (
+              <Center g={g} d={d} selected={selected} attackSel={attackSel} blocks={blocks} blocker={blocker} chosen={chosen} num={num} setNum={setNum} setChosen={setChosen} answer={answer} onPickAll={() => {}} onInfo={(text) => openSheet({ kind: "info", text })} onLong={onLong} />
+            )}
+            {handSel && (
+              <div className="hand-pick">
+                <CardDetail g={g} o={handSel} />
+                {actionsFor(handSel.uid).length > 0 && (
+                  <div className="sheet-actions">
+                    {actionsFor(handSel.uid).map((a, i) => (
+                      <button
+                        key={i}
+                        type="button"
+                        className="btn btn-primary"
+                        onClick={() => {
+                          answer(a);
+                          setHandOpen(false);
+                        }}
+                      >
+                        {actionLabel(g, a)}
+                      </button>
+                    ))}
+                  </div>
+                )}
+              </div>
+            )}
+            <div className="hand-cards hand-fan is-big" style={fanStyle(me.hand.length, true)}>
+              {me.hand.map((o, i) => (
+                <span key={o.uid} className="fan-slot" style={fan(i, me.hand.length)}>
+                  <MiniCard
+                    g={g}
+                    o={o}
+                    mark={handSel?.uid === o.uid ? "is-selected" : markOf(o)}
+                    onClick={() => {
+                      setDetail(o);
+                      if (!d || d.kind === "action") setSelected(actionsFor(o.uid).length ? o.uid : null);
+                      else pick(o);
+                    }}
+                    inHand
+                  />
+                </span>
+              ))}
+            </div>
+            {me.hand.length === 0 && <p className="hint">手札はありません。</p>}
+          </div>
         </div>
       )}
 
@@ -929,7 +1030,7 @@ function Center(props: CenterProps) {
   );
 }
 
-function Prompt({ g, d, selected, attackSel, blocks, blocker, chosen, num, setNum, setChosen, answer, onPickAll, onLong, hoverOn, hoverOff }: Omit<CenterProps, "onInfo">) {
+function Prompt({ g, d, selected, blocks, blocker, chosen, num, setNum, setChosen, answer, onLong, hoverOn, hoverOff }: Omit<CenterProps, "onInfo">) {
   if (g.winner !== undefined) return <p className="prompt-text">対戦が終わりました。</p>;
   if (!d) {
     return <p className="prompt-text prompt-wait">{g.waitingFor === CPU ? "相手が考えています…" : "処理しています…"}</p>;
@@ -1139,16 +1240,21 @@ function Prompt({ g, d, selected, attackSel, blocks, blocker, chosen, num, setNu
     case "attackers":
       return (
         <>
-          <p className="prompt-text">攻撃するクリーチャーを場から選んでください。({attackSel.length}体選択中)</p>
+          <p className="prompt-text">攻撃するクリーチャーを1体、場から選んでください。(1体ずつ攻撃します)</p>
           <div className="prompt-actions">
-            <button type="button" className="btn btn-primary" onClick={() => answer(attackSel)} disabled={attackSel.length === 0}>
-              {attackSel.length}体で攻撃する
-            </button>
-            <button type="button" className="btn" onClick={onPickAll}>
-              全員を選ぶ
-            </button>
             <button type="button" className="btn btn-quiet" onClick={() => answer([])}>
-              攻撃しない
+              攻撃を終える
+            </button>
+          </div>
+        </>
+      );
+    case "attackTarget":
+      return (
+        <>
+          <p className="prompt-text">{g.find(d.attacker)?.card.name}の攻撃先を選んでください。相手のライフか、相手のタップしているクリーチャーに攻撃できます。</p>
+          <div className="prompt-actions">
+            <button type="button" className="btn btn-primary" onClick={() => answer(-1)}>
+              相手プレイヤーに攻撃
             </button>
           </div>
         </>

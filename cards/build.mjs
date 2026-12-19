@@ -1,6 +1,7 @@
 // カードの定義から cards/cards.json と cards/decks.json を作るスクリプト。
 //   node cards/build.mjs
 // カードの一覧は sets/ 以下、書き方の補助と文章生成は lib.mjs にある。
+import { BLOCKERS } from "./blockers.mjs";
 import { writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -117,7 +118,18 @@ function autoTags(c) {
   return [...tags];
 }
 
-const out = CARDS.map((c0) => {
+/** ブロッカーを付ける(防衛・到達・鉄壁、ブロックで誘発する能力、cards/blockers.mjs の一覧) */
+function withBlocker(c) {
+  if (!c.type.includes("クリーチャー")) return c;
+  const kws = c.abilities.filter((a) => a.a === "kw").map((a) => a.kw);
+  if (kws.includes("ブロッカー")) return c;
+  const auto = kws.some((k) => k === "防衛" || k === "到達" || k === "鉄壁") || c.abilities.some((a) => a.a === "trigger" && (a.on === "blocks" || a.on === "allyBlocks"));
+  if (!auto && !BLOCKERS.has(c.id)) return c;
+  return { ...c, abilities: [{ a: "kw", kw: "ブロッカー" }, ...c.abilities] };
+}
+
+const out = CARDS.map((c00) => {
+  const c0 = withBlocker(c00);
   const c = { ...c0, abilities: toLastWord(c0.abilities) };
   const { abilities, tags, pack, basedOn, ...rest } = c;
   const allTags = autoTags(c);

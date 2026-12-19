@@ -91,7 +91,9 @@ export class CpuAgent implements Agent {
       case "chooseCards":
         return chooseCards(g, p, d);
       case "attackers":
-        return chooseAttackers(g, p, d.options);
+        return chooseOneAttacker(g, p, d.options);
+      case "attackTarget":
+        return chooseAttackTarget(g, p, d.attacker, d.options);
       case "blockers":
         return chooseBlocks(g, p, d.attackers, d.blockers);
       case "mode":
@@ -1362,6 +1364,51 @@ function chooseCards(g: Game, p: PlayerId, d: Extract<Decision, { kind: "chooseC
 }
 
 // ---------------------------------------------------------------- 攻撃とブロック
+/** デュエマ式:攻撃するクリーチャーを1体選ぶ(攻撃しないなら []) */
+function chooseOneAttacker(g: Game, p: PlayerId, options: number[]): number[] {
+  const opp = g.other(p);
+  const ok = new Set(chooseAttackers(g, p, options));
+  const cands = options.map((u) => g.find(u)).filter((o): o is Obj => !!o);
+  // 相手のタップしているクリーチャーを一方的に倒せるなら、それも攻撃する理由になる
+  const tapped = g.creatures(opp).filter((o) => o.tapped);
+  for (const a of cands) if (tapped.some((t) => kills(g, a, t) && !kills(g, t, a))) ok.add(a.uid);
+  // 攻撃するとタップして、次の相手のターンに殴り返される。価値の高いものは、一方的に倒されるなら控える
+  const oppLife = g.players[opp].life;
+  const myPower = cands.reduce((s, o) => s + Math.max(0, g.power(o)), 0);
+  const racing = oppLife <= myPower * 2;
+  const threats = g.creatures(opp).filter((o) => !g.hasKw(o, "防衛") && g.power(o) > 0);
+  const exposed = (a: Obj) => !g.hasKw(a, "警戒") && threats.some((t) => kills(g, t, a) && !kills(g, a, t));
+  const list = cands.filter((a) => ok.has(a.uid) && (racing || !exposed(a) || creatureValue(g, a) < 3 || tapped.some((t) => kills(g, a, t))));
+  if (!list.length) return [];
+  // 先に、タップしているクリーチャーを倒せるもの、次に回避能力のあるもの、パワーの大きいもの
+  const score = (a: Obj) => (tapped.some((t) => kills(g, a, t) && !kills(g, t, a)) ? 100 : 0) + (g.hasKw(a, "飛行") ? 5 : 0) + g.power(a);
+  list.sort((x, y) => score(y) - score(x));
+  return [list[0].uid];
+}
+
+/** デュエマ式:攻撃先を選ぶ(相手のタップしているクリーチャーの uid か、プレイヤーなら -1) */
+function chooseAttackTarget(g: Game, p: PlayerId, attacker: number, options: number[]): number {
+  const a = g.find(attacker);
+  if (!a) return -1;
+  const opp = g.other(p);
+  const oppLife = g.players[opp].life;
+  if (g.power(a) >= oppLife) return -1;
+  let best = -1;
+  let bestV = Math.max(0, g.power(a)) * (oppLife <= 8 ? 0.9 : 0.45);
+  for (const u of options) {
+    const t = g.find(u);
+    if (!t) continue;
+    const win = kills(g, a, t);
+    const lose = kills(g, t, a);
+    const v = !win ? -99 : lose ? creatureValue(g, t) - creatureValue(g, a) : creatureValue(g, t) + 1;
+    if (v > bestV) {
+      bestV = v;
+      best = u;
+    }
+  }
+  return best;
+}
+
 function chooseAttackers(g: Game, p: PlayerId, options: number[]): number[] {
   const opp = g.other(p);
   const cands = options.map((u) => g.find(u)).filter((o): o is Obj => !!o);
