@@ -15,7 +15,7 @@ export const TUNING = {
   "t-bm-heist": {"bm23": -2, "cb52": 2},
   "t-cm-madness": {"cm47": -2, "bm34": 2, "cm35": -2, "aw19": 2, "cm19": -2, "u024": 2, "cm18": -2, "u004": 2},
   "t-cm-tragedy": {"cm29": -2, "cm33": 2, "cm27": -2, "cm41": 2},
-  "t-counters": {"ctr11": -2, "ctr10": 2, "cb67": -2, "hr44": 2, "cb64": -1, "cb65": -2, "ctr20": 2, "arm10": 1},
+  "t-counters": {"ctr11": -2, "ctr10": 2, "cb67": -4, "hr44": 2, "cb64": -3, "cb65": -2, "ctr20": 2, "arm10": 1, "ctr03": 2, "ctr04": 2, "cb66": -2, "ctr12": 2},
   "t-duel": {"ct02": -2, "ct06": 2},
   "t-eld-pioneer": {"eld18": -2, "eld16": 4, "eld53": -2, "eld50": -2, "eld49": 2},
   "t-enchant": {"cb48": -2, "eld29": 2, "cb51": -2, "hz57": 2},
