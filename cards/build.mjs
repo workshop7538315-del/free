@@ -2,6 +2,7 @@
 //   node cards/build.mjs
 // カードの一覧は sets/ 以下、書き方の補助と文章生成は lib.mjs にある。
 import { BLOCKERS } from "./blockers.mjs";
+import { TUNING } from "./deck-tuning.mjs";
 import { writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -402,9 +403,25 @@ const DECKS = [
   { id: "t-void-titan", set: "vd", name: "虚無:始祖の目覚め(欠色)", colors: [], allowColorless: true, theme: tag("虚無"), archetype: "虚無", core: { hr82: 2, hr83: 2, hr84: 2, vd06: 4, adv27: 3, vd10: 4, vd28: 3, vd14: 2, vd18: 3, vd01: 3, vd04: 2, vd41: 2, vd42: 2, vd43: 1 } },
 ];
 
+/** 勝率調整の増減を足す(cards/deck-tuning.mjs) */
+function tune(id, cards) {
+  const t = TUNING[id];
+  if (!t) return cards;
+  const outCards = { ...cards };
+  for (const [cid, n] of Object.entries(t)) {
+    if (!out.some((c) => c.id === cid)) throw new Error(`${id}: 調整のカード ${cid} がありません`);
+    outCards[cid] = (outCards[cid] ?? 0) + n;
+    if (outCards[cid] < 0) throw new Error(`${id}: ${cid} の枚数がマイナスになります`);
+    if (outCards[cid] === 0) delete outCards[cid];
+  }
+  const total = Object.values(outCards).reduce((a, b) => a + b, 0);
+  if (total !== 40) throw new Error(`${id}: 調整後のデッキが${total}枚です`);
+  return outCards;
+}
+
 const decks = DECKS.map(({ theme, set, generic, allowColorless, highlander, themeSpells, themeCreatures, core, restNonTheme, extra, pure, ...d }) => ({
   ...d,
-  cards: buildDeck({ colors: d.colors, theme, set, generic, allowColorless, highlander, themeSpells, themeCreatures, core, restNonTheme, extra, pure }),
+  cards: tune(d.id, buildDeck({ colors: d.colors, theme, set, generic, allowColorless, highlander, themeSpells, themeCreatures, core, restNonTheme, extra, pure })),
 }));
 writeFileSync(join(here, process.env.NOHERO ? "decks-nohero.json" : "decks.json"), JSON.stringify(decks, null, 2) + "\n");
 
