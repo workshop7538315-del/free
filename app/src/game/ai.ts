@@ -931,6 +931,35 @@ function effectValue(g: Game, p: PlayerId, e: Effect, targets: TargetSpec[], inC
       const pw = Math.max(0, ...myCreatures.filter((o) => abilitiesOf(o.card).some((a) => a.a === "flos")).map((o) => g.power(o)));
       return bestKillable(pw);
     }
+    // ---------------------------------------------------------- 第17弾の追加
+    case "devilMill": {
+      const total = me.graveyard.length + them.graveyard.length;
+      const myLib = me.library.filter((o) => !g.isAbyss(o)).length;
+      // 呑淵竜を早く呼び出す/相手の山札を尽きさせる。自分の山札が尽きるのは避ける
+      if (me.library.some((o) => g.isAbyss(o))) return total >= 4 ? 6 : 1;
+      if (them.library.length <= total) return 8;
+      return myLib - total < 8 ? -5 : 0.5;
+    }
+    case "mirrorBeauty":
+      return me.graveyard.length + them.graveyard.length >= 0 ? 2.4 : 1;
+    case "rebelFire": {
+      const x = Math.max(0, g.maxX(p, "{X}{R}{R}"));
+      return rebelValue(g, p, x);
+    }
+    case "chainLook":
+      return 2.2;
+    case "endBegin":
+      return me.library.some((o) => o.card.name === "終焉龍 フィーニス ムンディ") ? 6 + me.mana.length * 0.3 : 0;
+    case "blackSun":
+      return myCreatures.some((o) => abilitiesOf(o.card).some((a) => a.a === "abyssNoLose")) ? 100 : 0;
+    case "selfPowerDmg": {
+      const src = myCreatures.find((o) => abilitiesOf(o.card).some((a) => a.a === "wardDamage"));
+      return bestKillable(src ? g.power(src) : 6);
+    }
+    case "eggHatch": {
+      const egg = me.battlefield.find((o) => abilitiesOf(o.card).some((a) => a.a === "dragonEgg"));
+      return (egg?.hatch ?? 0) >= 7 ? 3 : 0;
+    }
   }
   return 0;
 }
@@ -1093,10 +1122,15 @@ function chooseTarget(g: Game, p: PlayerId, d: Extract<Decision, { kind: "target
       .filter((x) => x.o && x.o.controller !== p) as { r: TargetRef; o: Obj }[];
     if (theirs.length) {
       let pool = theirs;
-      if (effect?.do === "damage") {
-        const killable = theirs.filter((x) => g.toughness(x.o) - x.o.damage <= dmg);
+      // すでに自分の呪文や能力が狙っている相手は、ほかに候補があれば避ける(同じ相手に重ねて不発にしない)
+      const doomed = new Set(g.stack.filter((s) => s.controller === p).flatMap((s) => s.targets.filter((t) => t.kind === "obj").map((t) => (t as { uid: number }).uid)));
+      if (pool.some((x) => !doomed.has(x.o.uid))) pool = pool.filter((x) => !doomed.has(x.o.uid));
+      // 叛雷竜:これのパワー分のダメージ
+      const selfDmg = effect?.do === "selfPowerDmg" ? Math.max(0, d.source.zone === "battlefield" ? g.power(d.source) : d.source.lastPower ?? 0) : 0;
+      if (effect?.do === "damage" || selfDmg) {
+        const killable = pool.filter((x) => g.toughness(x.o) - x.o.damage <= (selfDmg || dmg));
         if (killable.length) pool = killable;
-        else if (oppPlayer) return oppPlayer;
+        else if (oppPlayer && !selfDmg) return oppPlayer;
       }
       if (effect?.do === "pump") {
         const t = typeof effect.t === "number" ? -effect.t : 0;
@@ -1144,7 +1178,31 @@ function cardScore(c: Card): number {
 
 // ---------------------------------------------------------------- はい/いいえ
 /** 数を決める(Xの値、烈燃の枚数) */
+/** 叛火の大逆:X回の1点で、相手が失うものから自分が失うものを引いた値(叛雷竜がいれば、受けるたびに雷を飛ばす) */
+function rebelValue(g: Game, p: PlayerId, x: number): number {
+  if (x <= 0) return 0;
+  const opp = g.other(p);
+  const lost = (q: PlayerId) => g.creatures(q).filter((c) => !g.hasKw(c, "破壊不能") && g.toughness(c) - c.damage <= x).reduce((s, c) => s + creatureValue(g, c), 0);
+  const fulmen = g.creatures(p).find((o) => abilitiesOf(o.card).some((a) => a.a === "wardDamage"));
+  const shots = fulmen ? Math.min(x, g.toughness(fulmen) - fulmen.damage - 1) : 0;
+  const fulmenBonus = fulmen ? shots * Math.max(0, ...g.creatures(opp).map((c) => creatureValue(g, c) * (g.toughness(c) <= g.power(fulmen) + x ? 1 : 0.3))) * 0.6 : 0;
+  const life = g.players[opp].life <= x ? 50 : x * 0.3;
+  return lost(opp) - lost(p) + fulmenBonus + life - (g.players[p].life <= x ? 100 : 0);
+}
+
 function chooseNumber(g: Game, p: PlayerId, d: Extract<Decision, { kind: "number" }>): number {
+  // 叛火の大逆:いちばん得なX
+  if (d.prompt.startsWith("叛火の大逆")) {
+    let best = 0, bv = 0;
+    for (let x = 1; x <= d.max; x++) {
+      const v = rebelValue(g, p, x);
+      if (v > bv) {
+        bv = v;
+        best = x;
+      }
+    }
+    return Math.max(d.min, best);
+  }
   if (d.reason !== "burn") return d.max;
   const me = g.players[p];
   const them = g.players[g.other(p)];
@@ -1221,6 +1279,14 @@ function chooseYesNo(g: Game, p: PlayerId, d: Extract<Decision, { kind: "yesno" 
     }
     case "altCost":
       return altIsCheap(g, p, d.obj);
+    case "ward": {
+      // 護法 ― ダメージ(叛雷竜):自分自身で受けるのは、ライフに余裕があるときだけ。クリーチャーで受けられるなら受ける
+      const m = d.prompt.match(/(\d+)点/);
+      const n = m ? Number(m[1]) : 0;
+      if (d.prompt.includes("自分自身が")) return me.life > n + 5 || g.creatures(p).length === 0;
+      if (d.prompt.startsWith("護法 ― ダメージ")) return me.life > n + 5 || g.creatures(p).length > 0;
+      return true;
+    }
   }
   return true;
 }
@@ -1580,6 +1646,19 @@ export function chooseBlocks(g: Game, p: PlayerId, attackerIds: number[], blocke
 
 // ---------------------------------------------------------------- モード呪文・リリース召喚
 function chooseMode(g: Game, p: PlayerId, d: Extract<Decision, { kind: "mode" }>): number {
+  // 断ち切れない鎖:見たカードの置き場所(0 手札 / 1 マナ / 2 墓地 / 3 追放 / 4 ライブラリーの下)
+  if (d.subject && d.prompt.startsWith("断ち切れない鎖")) {
+    const c = d.subject.card;
+    const opp = g.other(p);
+    const pw = c.power ?? 0;
+    if (isCreatureCard(c) && pw >= 4 && g.creatures(opp).some((o) => g.toughness(o) - o.damage <= pw)) return 2;
+    const mv = manaValue(c.cost);
+    const theirs = g.creatures(opp).filter((o) => manaValue(o.card.cost) <= mv).reduce((s, o) => s + creatureValue(g, o), 0);
+    const mine = g.creatures(p).filter((o) => manaValue(o.card.cost) <= mv).reduce((s, o) => s + creatureValue(g, o), 0);
+    if (theirs - mine >= 6) return 3;
+    if (mv > g.players[p].mana.length + 2) return 1;
+    return 0;
+  }
   // 煌めく狐火:数の多いもの(選択肢の「(n)」)を選ぶ
   if (!d.modes.length && d.options?.length) {
     const nums = d.options.map((o) => Number((o.match(/\((\d+)\)/) ?? [0, 0])[1]));

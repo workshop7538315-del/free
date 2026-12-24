@@ -936,6 +936,26 @@ function MiniCard({
             麻痺{o.stun}
           </span>
         )}
+        {onField && o.statue && (
+          <span className="mini-under" title="氷像(0/6。能力を持たない。アンタップすると元に戻る)">
+            氷像
+          </span>
+        )}
+        {onField && (o.wetUntil ?? -1) >= g.turn && (
+          <span className="mini-under" title="濡れている(コストに{U}が足される)">
+            濡れ
+          </span>
+        )}
+        {onField && (o.hatch ?? 0) > 0 && (
+          <span className="mini-under" title={`孵化カウンター${o.hatch}個`}>
+            孵化{o.hatch}
+          </span>
+        )}
+        {onField && (o.gainedColors?.length ?? 0) > 0 && (
+          <span className="mini-under" title={`得た色:${o.gainedColors!.join("")}`}>
+            色{g.colorsOf(o).join("")}
+          </span>
+        )}
         {onField && (o.bells ?? 0) > 0 && (
           <span className="mini-under" title={`鐘カウンター${o.bells}個(3個で鳴り終わる)`}>
             鐘{o.bells}
@@ -1305,6 +1325,7 @@ function actionLabel(g: Game, a: Action): string {
       if (a.from === "mana") return "マナ解放で唱える";
       if (a.from === "graveyard") return "再演で唱える";
       if (a.from === "dash") return "疾駆で唱える(速攻、終了時に手札へ)";
+      if (a.from === "exile") return "追放領域から唱える";
       if (a.from === "extra") {
         const o = g.find(a.uid);
         return o && abilitiesOf(o.card).some((ab) => ab.a === "vaultCast") ? "秘蔵庫から唱える" : "大喝采に応えて秘蔵庫から唱える(コスト軽減)";
@@ -1540,6 +1561,23 @@ function Graveyards({ g, onCard, open = false }: { g: Game; onCard: (o: Obj) => 
           )}
         </div>
       ))}
+      {g.players[ME].exile.some((o) => o.exileCast) && (
+        <div>
+          <h4>追放領域から唱えられるカード</h4>
+          <ul>
+            {g.players[ME].exile
+              .filter((o) => o.exileCast)
+              .map((o) => (
+                <li key={o.uid}>
+                  <button type="button" className="link" onClick={() => onCard(o)}>
+                    {o.card.name}
+                    {o.exileCast!.cut ? `(コスト{${o.exileCast!.cut}}軽減)` : ""}
+                  </button>
+                </li>
+              ))}
+          </ul>
+        </div>
+      )}
     </details>
   );
 }

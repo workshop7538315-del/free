@@ -12,7 +12,7 @@ import { findPayment, type ManaUnit } from "./payment";
 
 export type PlayerId = 0 | 1;
 export type Zone = "library" | "hand" | "mana" | "battlefield" | "graveyard" | "exile" | "stack" | "extra" | "under" | "limbo";
-export type Step = "setup" | "untap" | "upkeep" | "draw" | "main1" | "attack" | "block" | "damage" | "main2" | "end" | "cleanup";
+export type Step = "setup" | "untap" | "upkeep" | "draw" | "main1" | "beginCombat" | "attack" | "block" | "damage" | "main2" | "end" | "cleanup";
 
 export const STEP_NAMES: Record<Step, string> = {
   setup: "準備",
@@ -20,6 +20,7 @@ export const STEP_NAMES: Record<Step, string> = {
   upkeep: "アップキープ",
   draw: "ドロー",
   main1: "メイン1",
+  beginCombat: "戦闘開始",
   attack: "攻撃",
   block: "ブロック",
   damage: "戦闘ダメージ",
@@ -136,6 +137,19 @@ export type Obj = {
   papiN?: number;
   papiBottom?: boolean;
   nightTurn?: number;
+  /** 第17弾の追加:濡れている期限のターン(燈海竜)、氷像になっている(彫氷竜)、得た色(白鎖竜)、孵化カウンター(ドラゴンのタマゴ)、
+   *  インスタントのタイミングで唱えた(焦土竜)、唱えるために払った{U}の数(燈海竜)、偽りの美、追放領域から唱えられる(おわりのはじまり)、
+   *  最後にダメージを与えたもの(白鎖竜が破壊したか)、回復の誘発を待っている */
+  wetUntil?: number;
+  statue?: boolean;
+  gainedColors?: Color[];
+  hatch?: number;
+  instantCast?: boolean;
+  paidBlue?: number;
+  beauty?: boolean;
+  exileCast?: { cut: number };
+  lastHitBy?: number;
+  healPending?: boolean;
 };
 
 export type Player = {
@@ -227,6 +241,9 @@ export type Player = {
   taxNext?: boolean;
   taxActive?: boolean;
   castThisTurn?: number;
+  /** 第17弾の追加:淵の呼び声を持つ(呑淵竜)、このターンに唱えた赤の呪文の数(ドラゴンのタマゴ) */
+  abyssCall?: boolean;
+  redCastThisTurn?: number;
 };
 
 export type TargetRef =
@@ -252,7 +269,7 @@ export type StackItem = {
   firstCast?: boolean;
 };
 
-export type CastFrom = "hand" | "mana" | "graveyard" | "dash" | "extra";
+export type CastFrom = "hand" | "mana" | "graveyard" | "dash" | "extra" | "exile";
 
 export type Action =
   | { type: "pass" }
@@ -285,7 +302,7 @@ export type Decision =
   /** 攻撃先を選ぶ(答えは相手のクリーチャーの uid か、プレイヤーなら -1。player が false なら直接攻撃できない) */
   | { kind: "attackTarget"; attacker: number; options: number[]; player: boolean }
   /** モード呪文:選択肢から1つ選ぶ(答えは番号) */
-  | { kind: "mode"; prompt: string; options: string[]; source: Obj; modes: SpellMode[] }
+  | { kind: "mode"; prompt: string; options: string[]; source: Obj; modes: SpellMode[]; subject?: Obj }
   /** 純色払いで支払う色を選ぶ */
   | { kind: "color"; prompt: string; options: Color[]; source: Obj }
   /** リリースするカードを選ぶ:values の合計が min 以上になるように選ぶ */
@@ -417,10 +434,12 @@ export const applauseCatsOf = (c: Card): Applause[] => [
 export const releaseOf = (c: Card) => abilitiesOf(c).find((a) => a.a === "releaseSummon") as Extract<Ability, { a: "releaseSummon" }> | undefined;
 export const offeringOf = (c: Card) => abilitiesOf(c).find((a) => a.a === "offering") as Extract<Ability, { a: "offering" }> | undefined;
 /** 紋章(マナゾーンで働く能力)か */
+/** 彫氷竜:氷像になったクリーチャーが持つ「死亡したとき」 */
+const STATUE_DIES: Ability = { a: "trigger", on: "dies", effects: [{ do: "statueShatter" }] };
 export const isCrestAbility = (a: Ability) => (a.a === "static" || a.a === "trigger" || a.a === "buried") && a.from === "mana";
 export const hasCrest = (c: Card) => abilitiesOf(c).some(isCrestAbility);
 /** マナゾーンのカードの色。裏向きなら欠色 */
-export const manaColors = (o: Obj): Color[] => (o.faceDown ? [] : cardColors(o.card.cost));
+export const manaColors = (o: Obj): Color[] => (o.faceDown ? [] : o.tokenColors ?? cardColors(o.card.cost));
 /** マナゾーンで紋章が働くカードか(裏向きなら働かない) */
 export const crestActive = (o: Obj) => !o.faceDown && hasCrest(o.card);
 export function abilityOf<K extends Ability["a"]>(c: Card, kind: K): Extract<Ability, { a: K }> | undefined {
@@ -602,6 +621,21 @@ export class Game {
     };
   }
 
+  /** 呑淵竜 アビッスス ウォラクス(ライブラリーの一番下に表向きで居続けるカード) */
+  isAbyss(o: Obj): boolean {
+    return o.zone === "library" && !!abilityOf(o.card, "abyssus");
+  }
+
+  /** 夜霧竜 ネブラ ノクティス:夜の霧が出ている(対象にも選ぶこともできない) */
+  fogActive(): boolean {
+    return this.fogTurn === this.turn;
+  }
+
+  /** コストに{U}を含むか(燈海竜 マレ フルゲンスで濡れたものも) */
+  costHasU(o: Obj): boolean {
+    return cardColors(o.card.cost).includes("U") || (o.wetUntil ?? -1) >= this.turn;
+  }
+
   other(p: PlayerId): PlayerId {
     return p === 0 ? 1 : 0;
   }
@@ -622,6 +656,15 @@ export class Game {
       const j = Math.floor(this.rng() * (i + 1));
       [arr[i], arr[j]] = [arr[j], arr[i]];
     }
+    // 呑淵竜:切り直してもライブラリーの一番下から動かない
+    if (this.players?.some((q) => (q.library as unknown) === arr)) this.keepAbyssBottom(arr as unknown as Obj[]);
+  }
+
+  private keepAbyssBottom(lib: Obj[]) {
+    const ab = lib.filter((o) => abilityOf(o.card, "abyssus"));
+    if (!ab.length || ab.every((o, i) => lib[lib.length - ab.length + i] === o)) return;
+    for (const o of ab) lib.splice(lib.indexOf(o), 1);
+    lib.push(...ab);
   }
 
   find(uid: number): Obj | undefined {
@@ -671,6 +714,13 @@ export class Game {
   }
 
   private move(o: Obj, to: Zone, opts: { top?: boolean; tapped?: boolean; controller?: PlayerId } = {}) {
+    // 呑淵竜 アビッスス ウォラクス:カードの効果でライブラリーを離れない(裏返って戦場に出るときだけ動く)
+    if (o.zone === "library" && to !== "battlefield" && abilityOf(o.card, "abyssus")) return;
+    // 溢精竜 アビッスス フレンス:効果では戦場を離れない(ダメージや-N/-Nで死亡するときだけ)
+    if (o.zone === "battlefield" && to !== "battlefield" && abilityOf(o.card, "effectImmune") && !this.dying) {
+      this.addLog(`${o.card.name}は戦場を離れなかった`, o.controller);
+      return;
+    }
     // 第17弾:パピリオニッサで唱えた呪文は、墓地に置かれる代わりにライブラリーの一番下へ(打ち消されても)
     if (o.papiBottom && o.zone === "stack" && to !== "battlefield") {
       o.papiBottom = undefined;
@@ -778,7 +828,15 @@ export class Game {
     if (to !== "stack" && to !== "battlefield") {
       o.papiN = undefined;
       o.nightTurn = undefined;
+      o.gainedColors = undefined;
+      o.instantCast = undefined;
+      o.paidBlue = undefined;
     }
+    o.wetUntil = undefined;
+    o.statue = undefined;
+    o.lastHitBy = undefined;
+    o.healPending = undefined;
+    if (to === "battlefield") o.hatch = undefined;
     o.deathtouched = false;
     o.temp = [];
     o.perm = [];
@@ -868,6 +926,7 @@ export class Game {
       case "library":
         if (opts.top) p.library.unshift(o);
         else p.library.push(o);
+        this.keepAbyssBottom(p.library);
         break;
       case "exile":
         p.exile.push(o);
@@ -881,7 +940,9 @@ export class Game {
   }
 
   colorsOf(o: Obj): Color[] {
-    return o.tokenColors ?? o.card.colorIndicator ?? cardColors(o.card.cost);
+    const base = o.tokenColors ?? o.card.colorIndicator ?? cardColors(o.card.cost);
+    // 白鎖竜 クストス カテナ:得た色
+    return o.gainedColors?.length ? (["W", "U", "B", "R", "G"] as Color[]).filter((c) => base.includes(c) || o.gainedColors!.includes(c)) : base;
   }
 
   // ------------------------------------------------------------ 条件・性質
@@ -1077,6 +1138,8 @@ export class Game {
 
   /** その領域で働いている能力。紋章はマナゾーンでだけ、それ以外は戦場でだけ働く */
   activeAbilities(o: Obj): Ability[] {
+    // 彫氷竜:氷像になったクリーチャーは能力を持たない
+    if (o.statue && o.zone === "battlefield") return [];
     const inMana = o.zone === "mana";
     // 裏向き(マナゾーンの裏向きのカード、戦場の裏向きの罠)は能力を持たない
     if (o.faceDown) return [];
@@ -1155,16 +1218,23 @@ export class Game {
   }
 
   power(o: Obj): number {
-    return (o.card.power ?? 0) + o.counters + this.underBonus(o) + this.allMods(o).reduce((s, m) => s + m.p, 0);
+    return (o.statue && o.zone === "battlefield" ? 0 : o.card.power ?? 0) + o.counters + this.underBonus(o) + this.allMods(o).reduce((s, m) => s + m.p, 0);
   }
 
   toughness(o: Obj): number {
-    return (o.card.toughness ?? 0) + o.counters + this.underBonus(o) + this.allMods(o).reduce((s, m) => s + m.t, 0);
+    return (o.statue && o.zone === "battlefield" ? 6 : o.card.toughness ?? 0) + o.counters + this.underBonus(o) + this.allMods(o).reduce((s, m) => s + m.t, 0);
   }
 
   keywords(o: Obj): Set<string> {
     const set = new Set<string>();
-    for (const a of abilitiesOf(o.card)) if (a.a === "kw") set.add(a.kw);
+    const statue = o.statue && o.zone === "battlefield";
+    if (!statue) for (const a of abilitiesOf(o.card)) if (a.a === "kw") set.add(a.kw);
+    // 白鎖竜 クストス カテナ:持っている色に応じたキーワード
+    if (!statue && abilityOf(o.card, "custos"))
+      for (const c of this.colorsOf(o)) {
+        const k = ({ W: "絆魂", B: "接死", R: "先制攻撃", G: "トランプル" } as Record<string, string>)[c];
+        if (k) set.add(k);
+      }
     for (const a of this.galvasGains(o)) if (a.a === "kw") set.add(a.kw);
     for (const m of this.allMods(o)) for (const k of m.kw) set.add(k);
     // 防衛か到達を持つクリーチャーは、ブロッカーも持つ
@@ -1281,6 +1351,8 @@ export class Game {
 
   targetOptions(spec: TargetSpec, by: PlayerId, exclude?: StackItem): TargetRef[] {
     const out: TargetRef[] = [];
+    // 夜霧竜:夜の霧のターンは、パーマネントもプレイヤーも対象にできない(スタックの呪文は対象にできる)
+    if (this.fogActive() && spec.t !== "spell") return out;
     const bf = [...this.players[0].battlefield, ...this.players[1].battlefield];
     switch (spec.t) {
       case "creature":
@@ -1321,7 +1393,7 @@ export class Game {
   }
 
   private stillLegal(r: TargetRef, spec: TargetSpec, by: PlayerId): boolean {
-    if (r.kind === "player") return spec.t === "any" || spec.t === "player";
+    if (r.kind === "player") return !this.fogActive() && (spec.t === "any" || spec.t === "player");
     if (r.kind === "stack") return this.stack.some((s) => s.id === r.id);
     const o = this.find(r.uid);
     if (!o || o.zone !== r.zone) return false;
@@ -1515,6 +1587,10 @@ export class Game {
       const d = abilityOf(c, "dash");
       if (!d) return null;
       cost = d.cost;
+    } else if (from === "exile") {
+      // おわりのはじまり:追放領域から唱えられる(コストが少なくなることがある)
+      if (!o.exileCast || o.zone !== "exile") return null;
+      cost = reduceGeneric(cost, o.exileCast.cut);
     } else {
       const free = abilityOf(c, "free");
       if (free && this.cond(free.if, p)) return "";
@@ -1525,6 +1601,11 @@ export class Game {
     // {X}は対戦相手の手札の枚数(白の咎人 モルガナ)
     if (abilityOf(c, "oppHandX")) {
       const n = this.players[this.other(p)].hand.length;
+      cost = cost.replace("{X}", n > 0 ? `{${n}}` : "");
+    }
+    // おわりのはじまり:Xはマナゾーンのカードの枚数から1を引いた数
+    if (abilityOf(c, "endBeginX")) {
+      const n = Math.max(0, this.players[p].mana.length - 1);
       cost = cost.replace("{X}", n > 0 ? `{${n}}` : "");
     }
     let discount = from === "hand" ? (o.handDiscount ?? 0) : 0;
@@ -1553,7 +1634,11 @@ export class Game {
       // 目覚まし時計:取り除かれたカウンターの数
       if (abilityOf(c, "alarmCost")) discount += this.players[p].removedCounters ?? 0;
     }
-    const reduced = reduceGeneric(cost, discount);
+    // 黒い太陽:30からライブラリーの枚数を引いた数だけ軽くなる
+    if (abilityOf(c, "blackSunCost")) discount += Math.max(0, 30 - this.players[p].library.length);
+    let reduced = reduceGeneric(cost, discount);
+    // 燈海竜 マレ フルゲンス:濡れた手札のカードは、コストに{U}が足される
+    if (from === "hand" && (o.wetUntil ?? -1) >= this.turn) reduced = reduced + "{U}";
     // 虚竜 セミソムヌス:次の自分のターンに手札から唱えるコストが{2}多くなる
     if (from === "hand" && this.players[p].taxActive && this.active === p) return addGeneric(reduced, 2);
     return reduced;
@@ -1569,6 +1654,9 @@ export class Game {
     if (pr && this.turn <= pr.until && c.type.includes(pr.type)) return false;
     const instantSpeed = isInstantCard(c) || hasPrintedKw(c, "瞬速") || (from === "hand" && !!o.handFlash);
     if (!instantSpeed && !this.sorcerySpeed(p)) return false;
+    // 呑淵竜:唱えられない。黒い太陽:対戦相手の戦闘の開始時にだけ
+    if (abilityOf(c, "abyssus")) return false;
+    if (abilityOf(c, "blackSunTiming") && !(this.step === "beginCombat" && this.active !== p)) return false;
     const cost = this.effectiveCost(p, o, from);
     if (cost === null) return false;
     const ex = from === "mana" ? o : undefined;
@@ -1602,6 +1690,7 @@ export class Game {
     if (a.cost.tap && (o.tapped || (isCreatureCard(o.card) && o.sick))) return false;
     if (a.cost.sac && this.sacOptions(p, a.cost).length === 0) return false;
     if (a.cost.life && this.players[p].life <= a.cost.life) return false;
+    if (a.cost.stunSelf && (o.stun ?? 0) < a.cost.stunSelf) return false;
     if (a.cost.applause && (this.players[p].applause[a.cost.applause.cat] ?? 0) < a.cost.applause.n) return false;
     if (a.cost.discard && this.players[p].hand.length < a.cost.discard) return false;
     if (a.cost.mana && !this.canPay(p, a.cost.mana, 0, a.cost.tap ? o : undefined)) return false;
@@ -1620,6 +1709,7 @@ export class Game {
     for (const o of pl.mana) if (!o.faceDown && releaseAbility(o.card) && this.canCast(p, o, "mana")) out.push({ type: "cast", uid: o.uid, from: "mana" });
     for (const o of pl.extra) if ((curtainOf(o.card) || abilityOf(o.card, "vaultCast")) && this.canCast(p, o, "extra")) out.push({ type: "cast", uid: o.uid, from: "extra" });
     for (const o of pl.graveyard) if (abilityOf(o.card, "flashback") && this.canCast(p, o, "graveyard")) out.push({ type: "cast", uid: o.uid, from: "graveyard" });
+    for (const o of pl.exile) if (o.exileCast && this.canCast(p, o, "exile")) out.push({ type: "cast", uid: o.uid, from: "exile" });
     for (const o of pl.hand) if (abilityOf(o.card, "dash") && this.canCast(p, o, "dash")) out.push({ type: "cast", uid: o.uid, from: "dash" });
     for (const o of pl.hand) {
       const cy = abilityOf(o.card, "cycling");
@@ -1689,7 +1779,7 @@ export class Game {
       this.putIntoMana(o, p);
     } else if (a.type === "cast") {
       const pl = this.players[p];
-      const zone = a.from === "hand" || a.from === "dash" ? pl.hand : a.from === "mana" ? pl.mana : a.from === "extra" ? pl.extra : pl.graveyard;
+      const zone = a.from === "hand" || a.from === "dash" ? pl.hand : a.from === "mana" ? pl.mana : a.from === "extra" ? pl.extra : a.from === "exile" ? pl.exile : pl.graveyard;
       const o = zone.find((x) => x.uid === a.uid);
       if (o && this.canCast(p, o, a.from)) await this.cast(p, o, a.from);
     } else if (a.type === "summon") {
@@ -1772,6 +1862,10 @@ export class Game {
   private papiPick?: number;
   /** 手札に加えられたウソラワタリのコピー */
   private pendingUso: Obj[] = [];
+  /** 第17弾の追加:夜の霧が出ているターン(夜霧竜)、霧隠れで追放され、次のアップキープの終わりに戻るもの、効果で戦場を離れないものの死亡中 */
+  fogTurn?: number;
+  private nebulaReturns: { o: Obj; after: number }[] = [];
+  private dying = false;
   /** 目覚まし時計で取り除き、ターン終了時に戻すカウンター */
   private alarmRestore: { o: Obj; counters: number; stun: number; bells: number; time: number }[] = [];
   /** 生け贄に捧げているプレイヤー */
@@ -2104,7 +2198,32 @@ export class Game {
       if (t.kind !== "obj" || seen.has(t.uid)) continue;
       seen.add(t.uid);
       const o = this.find(t.uid);
-      if (!o || o.zone !== "battlefield" || o.controller === p || !this.hasKw(o, "護法")) continue;
+      if (!o || o.zone !== "battlefield" || o.controller === p) continue;
+      // 護法 ― ダメージ(叛雷竜):自分のクリーチャー1体か自分自身が、これのパワー分のダメージを受ければ通る
+      if (abilityOf(o.card, "wardDamage")) {
+        const n = this.power(o);
+        const pay = await this.askYesNo(p, `護法 ― ダメージ:${o.card.name}を対象にしています。自分のクリーチャー1体か自分自身に${n}点のダメージを受けますか?(受けなければ${item.obj.card.name}は打ち消される)`, "ward", item.obj, o);
+        if (pay) {
+          const mine = this.creatures(p);
+          const self = mine.length === 0 || (await this.askYesNo(p, `護法 ― ダメージ:自分自身が${n}点を受けますか?(いいえなら、受けるクリーチャーを選ぶ)`, "ward", item.obj, o));
+          if (self) {
+            this.dealDamage(o, { kind: "player", id: p }, n);
+            this.addLog(`護法 ― ダメージ:${this.players[p].name}が${n}点のダメージを受けた`, p);
+          } else {
+            const [v] = await this.askCards(p, `護法 ― ダメージ:${n}点のダメージを受けるクリーチャーを選んでください`, mine, 1, "pick");
+            this.dealDamage(o, v, n);
+            this.addLog(`護法 ― ダメージ:${v.card.name}が${n}点のダメージを受けた`, p);
+          }
+          this.checkState();
+          continue;
+        }
+        this.addLog(`護法 ― ダメージ:${item.obj.card.name}は打ち消された`, p);
+        this.stack.pop();
+        if (item.kind === "spell" && item.obj.zone === "stack") this.move(item.obj, item.flashback ? "exile" : "graveyard");
+        this.checkState();
+        return true;
+      }
+      if (!this.hasKw(o, "護法")) continue;
       const hand = this.players[p].hand;
       const pay = hand.length > 0 && (await this.askYesNo(p, `護法:${o.card.name}を対象にしています。手札を1枚捨てますか?(捨てなければ${item.obj.card.name}は打ち消される)`, "ward", item.obj, o));
       if (pay) {
@@ -2601,6 +2720,9 @@ export class Game {
       x = Math.max(0, Math.min(max, Math.floor(x)));
     }
     if (abilityOf(c, "oppHandX")) x = this.players[this.other(p)].hand.length;
+    if (abilityOf(c, "endBeginX")) x = Math.max(0, this.players[p].mana.length - 1);
+    // 焦土竜:インスタントのタイミングで唱えたか(ソーサリーを唱えられないとき)
+    o.instantCast = !this.sorcerySpeed(p);
     let sp = spellAbility(c);
     // モード呪文:使えるモードから1つ選ぶ
     if (sp?.modes) {
@@ -2650,7 +2772,19 @@ export class Game {
       o.paidColor = only;
       this.addLog(`${c.name}を${COLOR_JA[only]}のマナだけで支払う`, p);
     }
+    this.lastPaidMana = [];
     if (!await this.pay(p, cost, x, exclude, only)) return;
+    // 燈海竜:支払った{U}の数。白鎖竜:不特定マナを支払ったカードの色を得る({W}の分の1枚は数えない)
+    const paidCards = [...this.lastPaidMana];
+    o.paidBlue = paidCards.filter((m) => manaColors(m).includes("U")).length;
+    if (abilityOf(c, "custos")) {
+      const rest = [...paidCards];
+      const wi = rest.findIndex((m) => manaColors(m).includes("W"));
+      if (wi >= 0) rest.splice(wi, 1);
+      const got = [...new Set(rest.flatMap((m) => manaColors(m)))];
+      o.gainedColors = got;
+      if (got.length) this.addLog(`${c.name}は支払ったマナの色(${got.map((x) => COLOR_JA[x]).join("・")})を得た`, p);
+    }
     if (burned) {
       const opts = this.players[p].mana.filter((m) => m !== o);
       const picked = await this.askCards(p, `燃焼:墓地に置くマナゾーンのカードを${burnCount}枚選んでください`, opts, burnCount, "burn");
@@ -2665,6 +2799,7 @@ export class Game {
     if (abilityOf(c, "nightRaid") && this.active !== p) o.nightTurn = this.turn;
     if (abilityOf(c, "alarmCost")) caster.removedCounters = 0;
     if (!isCreatureCard(c)) this.prowess(p);
+    if (cardColors(c.cost).includes("R")) caster.redCastThisTurn = (caster.redCastThisTurn ?? 0) + 1;
     if (isInstantCard(c) || isSorceryCard(c)) {
       this.players[p].spellsThisTurn++;
       // 狂気:青か赤のインスタントかソーサリー
@@ -2699,6 +2834,22 @@ export class Game {
         if (ab.on === "castSpell" && (isInstantCard(c) || isSorceryCard(c))) this.pendingTriggers.push({ obj: src, ability: ab, controller: p });
         if (ab.on === "cast" && matchFilter(c, ab.filter)) this.pendingTriggers.push({ obj: src, ability: ab, controller: p });
       }
+    await this.nebulaCheck(item);
+  }
+
+  /** 夜霧竜 ネブラ ノクティス(霧隠れ):これを対象にする呪文や能力がスタックに置かれたら、追放してもよい */
+  private async nebulaCheck(item: StackItem | undefined) {
+    if (!item) return;
+    for (const t of item.targets) {
+      if (t.kind !== "obj") continue;
+      const o = this.find(t.uid);
+      if (!o || o.zone !== "battlefield" || !abilityOf(o.card, "nebulaHide")) continue;
+      if (!(await this.askYesNo(o.controller, `霧隠れ:${item.obj.card.name}が${o.card.name}を対象にしています。${o.card.name}を追放して霧に隠れますか?(次のアップキープの終わりに戻る)`, "may", o))) continue;
+      this.move(o, "exile");
+      if ((o.zone as Zone) !== "exile") continue;
+      this.nebulaReturns.push({ o, after: this.turn });
+      this.addLog(`${o.card.name}は霧に隠れた`, o.owner);
+    }
   }
 
   private async activate(p: PlayerId, o: Obj, index: number) {
@@ -2707,6 +2858,10 @@ export class Game {
     if (!targets) return;
     if (a.cost.mana && !await this.pay(p, a.cost.mana, 0, a.cost.tap ? o : undefined)) return;
     if (a.cost.tap) o.tapped = true;
+    if (a.cost.stunSelf) {
+      o.stun = Math.max(0, (o.stun ?? 0) - a.cost.stunSelf);
+      this.noteRemoved(a.cost.stunSelf);
+    }
     if (a.cost.life) {
       this.players[p].life -= a.cost.life;
       this.addLog(`${a.cost.life}点のライフを支払った`, p);
@@ -2730,6 +2885,7 @@ export class Game {
     if (!a.effects.length) return;
     this.stack.push({ id: this.stackId++, kind: "activated", obj: o, controller: p, ability: a, targets, burned: false, burnCount: 0, kicked: false, dashed: false, flashback: false, x: 0 });
     this.addLog(`${o.card.name}の能力を起動した`, p);
+    await this.nebulaCheck(this.stack[this.stack.length - 1]);
   }
 
   // ------------------------------------------------------------ 誘発
@@ -2802,6 +2958,7 @@ export class Game {
           flashback: false,
           x: 0,
         });
+        await this.nebulaCheck(this.stack[this.stack.length - 1]);
       }
       this.update();
     }
@@ -2832,11 +2989,17 @@ export class Game {
         }
         // 召喚して(唱えて)出た(第16a弾:アナライザーの「召喚したとき」)
         item.obj.summoned = true;
+        // 夜霧竜 ネブラ ノクティス:手札から出たターンは夜の霧
+        if (abilityOf(c, "nebulaFog")) {
+          this.fogTurn = this.turn;
+          this.addLog(`夜の霧が立ちこめた:このターン、パーマネントもプレイヤーも対象にも選ぶこともできない`, item.controller);
+        }
         this.enterBattlefield(item.obj, item.controller, item.burned, item.x, item.kicked, item.burnCount, item.dashed);
         return;
       }
       await this.runAbility(item);
-      if (item.obj.zone === "stack") this.move(item.obj, item.flashback ? "exile" : "graveyard");
+      // おわりのはじまり:墓地ではなく追放領域へ
+      if (item.obj.zone === "stack") this.move(item.obj, item.flashback || abilityOf(c, "endBeginX") ? "exile" : "graveyard");
       return;
     }
     this.stack.pop();
@@ -2915,6 +3078,11 @@ export class Game {
     this.players[p].lifeGainedThisTurn = (this.players[p].lifeGainedThisTurn ?? 0) + n;
     this.players[p].gainSeq = ++this.evSeq;
     this.queueTriggers("lifeGain", this.sources(p));
+    // 吸精虫 ヒルド:+1/+1カウンター1個。溢精竜 アビッスス フレンス:得た点数の+1/+1カウンター
+    for (const o of this.players[p].battlefield) {
+      if (abilityOf(o.card, "hirudo")) o.counters += 1;
+      if (abilityOf(o.card, "furensGain")) o.counters += n;
+    }
   }
 
   /** チャージ時の能力を解決している最中か(その能力でマナゾーンに置かれたカードのチャージ時は誘発しない) */
@@ -3010,6 +3178,9 @@ export class Game {
       // 黒煙竜 カリビアン-ティーチ:戦闘以外のダメージを受けない
       if (!combat && abilityOf(o.card, "combatOnly")) return;
       o.damage += n;
+      if (source) o.lastHitBy = source.uid;
+      // 叛雷竜:戦闘以外でダメージを受けるたび
+      if (!combat) this.queueTriggers("noncombatDamaged", [o]);
       if (source && this.hasKw(source, "接死")) o.deathtouched = true;
     } else if (target.kind === "player") {
       this.faithLife(target.id, this.players[target.id].life, this.players[target.id].life - n);
@@ -3034,6 +3205,10 @@ export class Game {
       this.addLog(`${o.card.name}は破壊されなかった(戦闘以外では破壊されない)`, o.controller);
       return;
     }
+    if (abilityOf(o.card, "effectImmune")) {
+      this.addLog(`${o.card.name}は破壊されなかった(効果では戦場を離れない)`, o.controller);
+      return;
+    }
     this.die(o);
   }
 
@@ -3041,7 +3216,7 @@ export class Game {
   private sacrifice(o: Obj, p: PlayerId) {
     if (o.zone !== "battlefield") return;
     // 虚竜 セミソムヌス:それをコントロールしているプレイヤーは生け贄にできない
-    if (abilityOf(o.card, "semisomnus") && o.controller === p) {
+    if ((abilityOf(o.card, "semisomnus") && o.controller === p) || abilityOf(o.card, "effectImmune")) {
       this.addLog(`${o.card.name}は生け贄にできない`, p);
       return;
     }
@@ -3261,7 +3436,7 @@ export class Game {
       let sum = 0;
       let count = 0;
       const milled: string[] = [];
-      while ((sum < pi.n || count < minCount) && pl.library.length) {
+      while ((sum < pi.n || count < minCount) && pl.library.length && !this.isAbyss(pl.library[0])) {
         const top = pl.library[0];
         sum += manaValue(top.card.cost);
         count++;
@@ -3544,14 +3719,30 @@ export class Game {
     if (o.zone !== "battlefield" || this.anchored(o)) return;
     const controller = o.controller;
     const wasCreature = isCreatureCard(o.card);
-    const dyingAbilities = abilitiesOf(o.card).filter((a) => !isCrestAbility(a));
+    // 彫氷竜:氷像になったクリーチャーは、元の能力の代わりに氷像の「死亡したとき」を持つ
+    const wasStatue = !!o.statue;
+    const dyingAbilities = wasStatue ? [STATUE_DIES] : abilitiesOf(o.card).filter((a) => !isCrestAbility(a));
+    // 彫氷竜:麻痺カウンターを持つクリーチャーが死亡するたび、その数の麻痺カウンターを得る
+    const stunHad = o.stun ?? 0;
+    if (wasCreature && stunHad > 0)
+      for (const q of this.players)
+        for (const g of q.battlefield)
+          if (g !== o && abilityOf(g.card, "glaciesFeed")) {
+            g.stun = (g.stun ?? 0) + stunHad;
+            this.addLog(`${g.card.name}は砕けた氷を取り込んだ(麻痺カウンター+${stunHad})`, g.controller);
+          }
     const undying = wasCreature && !o.token && o.counters === 0 && this.hasKw(o, "不屈");
     const rinne = wasCreature && !o.token && this.hasKw(o, "輪廻");
     const tragic = wasCreature && !o.token && this.colorsOf(o).some((x) => x === "B" || x === "R");
     // 第17弾:死亡直前のパワー(黒煙竜)、自分のカードによって死亡した自分のカード(霊龍 ウソラワタリ)
     if (wasCreature) o.lastPower = this.power(o);
     const byOwn = !o.token && (this.curCtl === o.owner || this.sacBy === o.owner);
-    this.move(o, "graveyard");
+    this.dying = true;
+    try {
+      this.move(o, "graveyard");
+    } finally {
+      this.dying = false;
+    }
     if (byOwn) this.players[o.owner].ownKills = (this.players[o.owner].ownKills ?? 0) + 1;
     if (wasCreature) this.diedThisTurn++;
     if ((o.zone as Zone) !== "under") this.addLog(`${o.card.name}が墓地に置かれた`, controller);
@@ -4554,7 +4745,7 @@ export class Game {
         let need = milled.length;
         let n = 0;
         const them = this.players[opp];
-        while (need > 0 && them.library.length) {
+        while (need > 0 && them.library.length && !this.isAbyss(them.library[0])) {
           const t = them.library[0];
           if (isInstantCard(t.card) || isSorceryCard(t.card)) need--;
           this.move(t, "graveyard");
@@ -4683,6 +4874,280 @@ export class Game {
           this.addLog(`${src.card.name}は${t.card.name}を呑み込み、下に重ねた`, p);
           await this.flosCheck(src);
         }
+        break;
+      }
+      // ---------------------------------------------------------- 第17弾の追加(2026-12-24)
+      case "mareWet": {
+        // 燈海竜:支払った{U}の数だけ相手のクリーチャーを選び、あふれた分は相手の手札から無作為に。次の相手のターンの終わりまで濡れる
+        let n = src.paidBlue ?? 0;
+        if (n <= 0) break;
+        const until = this.active === p ? this.turn + 1 : this.turn + 2;
+        const foes = this.creatures(opp);
+        const picked = n >= foes.length ? [...foes] : await this.askCards(p, `${src.card.name}:濡らす相手のクリーチャーを${n}体選んでください`, foes, n, "pick");
+        for (const c of picked) c.wetUntil = until;
+        n -= picked.length;
+        const hand = [...this.players[opp].hand];
+        const wetHand: Obj[] = [];
+        while (n-- > 0 && hand.length) wetHand.push(...hand.splice(Math.floor(this.rng() * hand.length), 1));
+        for (const h of wetHand) h.wetUntil = until;
+        this.addLog(`${src.card.name}が雨を降らせた:${[...picked.map((c) => c.card.name), ...(wetHand.length ? [`${this.players[opp].name}の手札${wetHand.length}枚`] : [])].join("、")}が濡れた`, p);
+        break;
+      }
+      case "abyssAbsorb": {
+        const hs = this.players.flatMap((q) => q.battlefield.filter((o) => abilityOf(o.card, "hirudo")));
+        const n = hs.length + hs.reduce((t, o) => t + o.counters, 0);
+        for (const h of hs) this.destroy(h);
+        if (n > 0) {
+          src.counters += n;
+          this.addLog(`${src.card.name}は吸精虫を呑み込み、+1/+1カウンターを${n}個得た`, p);
+        }
+        break;
+      }
+      case "blackSun": {
+        const f = pl.battlefield.find((o) => abilityOf(o.card, "abyssNoLose"));
+        if (!f) {
+          this.addLog("黒い太陽:溢精竜がいないので、何も起きなかった", p);
+          break;
+        }
+        this.addLog(`黒い太陽が昇った。${f.card.name}が、${this.players[opp].name}のクリーチャーすべてと格闘する`, p);
+        for (;;) {
+          const foes = this.creatures(opp);
+          if (!foes.length || f.zone !== "battlefield") break;
+          const [c] = await this.askCards(opp, `黒い太陽:${f.card.name}と次に格闘するクリーチャーを選んでください`, foes, 1, "pick");
+          const fp = this.power(f), cp = this.power(c);
+          this.addLog(`${f.card.name}と${c.card.name}が格闘した`, p);
+          this.dealDamage(f, c, fp);
+          this.dealDamage(c, f, cp);
+          this.checkState();
+        }
+        if (f.zone === "battlefield") {
+          this.winner = p;
+          this.addLog(`黒い太陽がすべてを消し飛ばした。${pl.name}の勝ち`, p);
+          throw new GameOver(p);
+        }
+        break;
+      }
+      case "devilMill": {
+        const n = this.players[0].graveyard.length + this.players[1].graveyard.length;
+        for (const q of [p, opp] as PlayerId[]) {
+          const lib = this.players[q].library;
+          const k = Math.min(n, lib.filter((o) => !this.isAbyss(o)).length);
+          for (let i = 0; i < k; i++) this.move(lib[0], "graveyard");
+        }
+        this.addLog(`悪魔の誘い:お互いにライブラリーを${n}枚ずつ切削した`, p);
+        break;
+      }
+      case "endBegin": {
+        const x = ctx.item.x;
+        const fin = pl.library.find((o) => o.card.name === "終焉龍 フィーニス ムンディ");
+        if (!fin) {
+          this.addLog("おわりのはじまり:ライブラリーに終焉龍がいなかった", p);
+          break;
+        }
+        if (x >= 10) {
+          this.addLog(`おわりのはじまり(X=${x}):終焉龍 フィーニス ムンディが降臨した`, p);
+          this.enterBattlefield(fin, p);
+          fin.counters += x - 10;
+        } else {
+          this.move(fin, "exile");
+          fin.exileCast = { cut: x >= 6 ? Math.floor(x / 2) : 0 };
+          this.addLog(`おわりのはじまり(X=${x}):終焉龍 フィーニス ムンディを追放した。追放領域から唱えられる${fin.exileCast.cut ? `(コストが{${fin.exileCast.cut}}少なくなる)` : ""}`, p);
+        }
+        this.shuffle(pl.library);
+        break;
+      }
+      case "glaciesEtb": {
+        for (const q of this.players) for (const c of this.creatures(q.id)) c.stun = (c.stun ?? 0) + 3;
+        this.addLog(`${src.card.name}の冷気:戦場のクリーチャーすべてに麻痺カウンターを3個置いた`, p);
+        break;
+      }
+      case "glaciesPump": {
+        const k = src.stun ?? 0;
+        if (k > 0) {
+          src.temp.push({ p: 2 * k, t: 2 * k, kw: [] });
+          this.addLog(`${src.card.name}は+${2 * k}/+${2 * k}`, p);
+        }
+        break;
+      }
+      case "statueShatter": {
+        for (const q of [p, opp] as PlayerId[]) {
+          const mine = this.creatures(q);
+          if (!mine.length) continue;
+          const [c] = await this.askCards(q, "砕けた氷像:麻痺カウンターを置く自分のクリーチャーを1体選んでください", mine, 1, "pick");
+          c.stun = (c.stun ?? 0) + 1;
+          this.addLog(`砕けた氷が${c.card.name}に降りかかった(麻痺カウンター+1)`, q);
+        }
+        break;
+      }
+      case "nebulaFreeze": {
+        const foes = this.creatures(opp);
+        for (const c of foes) {
+          c.tapped = true;
+          c.stun = (c.stun ?? 0) + 1;
+        }
+        if (foes.length) this.addLog(`${src.card.name}の氷結の息:${this.players[opp].name}のクリーチャーすべてが凍りついた`, p);
+        break;
+      }
+      case "nebulaHail": {
+        const foes = this.creatures(opp).filter((c) => (c.stun ?? 0) > 0);
+        if (!foes.length) break;
+        this.addLog(`${src.card.name}の氷塊の雨:凍ったもの(${foes.map((c) => c.card.name).join("、")})に4点のダメージ`, p);
+        for (const c of foes) this.dealDamage(src, c, 4);
+        break;
+      }
+      case "mirrorBeauty": {
+        const lib = pl.library;
+        const k = Math.min(3, lib.filter((o) => !this.isAbyss(o)).length);
+        for (let i = 0; i < k; i++) this.move(lib[0], "graveyard");
+        this.addLog(`ライブラリーの上から${k}枚を墓地に置いた`, p);
+        const pool = [...pl.graveyard, ...this.players[opp].graveyard];
+        if (pool.length < 3) break;
+        if (!(await this.askYesNo(p, `${src.card.name}:墓地からカードを3枚追放して、《偽りの美》を3枚マナゾーンに置きますか?`, "may", src))) break;
+        const picked = await this.askCards(p, "追放するカードを3枚選んでください(そのカードの色の《偽りの美》になる)", pool, 3, "pick");
+        for (const x of picked) {
+          const cols = this.colorsOf(x);
+          this.move(x, "exile");
+          const g = this.newObj(e.card as Card, p, "mana");
+          g.generated = true;
+          g.beauty = true;
+          g.tokenColors = cols;
+          pl.mana.push(g);
+        }
+        this.addLog(`${picked.map((x) => x.card.name).join("、")}を追放し、《偽りの美》を${picked.length}枚マナゾーンに置いた`, p);
+        break;
+      }
+      case "beautyFade": {
+        if (src.zone !== "mana") break;
+        this.move(src, "exile");
+        if (!pl.mana.some((m) => m.beauty)) {
+          const ins = pl.graveyard.filter((o) => isInstantCard(o.card));
+          this.addLog("偽りの美は消えた", p);
+          if (ins.length) {
+            const [c] = await this.askCards(p, "偽りの美:墓地のインスタントを1枚選んで手札に加えてください", ins, 1, "regrow");
+            this.move(c, "hand");
+            this.addLog(`偽りの美の残り香:${c.card.name}を手札に加えた`, p);
+          }
+        }
+        break;
+      }
+      case "milvusEtb": {
+        const inst = !!src.instantCast;
+        src.instantCast = undefined;
+        if (inst) {
+          const spells = this.stack.filter((x) => x.kind === "spell" && x.controller === opp && isCreatureCard(x.obj.card));
+          if (spells.length) {
+            const s0 = spells[spells.length - 1];
+            this.stack = this.stack.filter((x) => x !== s0);
+            this.move(s0.obj, "graveyard");
+            this.addLog(`${src.card.name}が${s0.obj.card.name}を焼き払った(打ち消した)`, p);
+          }
+          this.addLog(`${src.card.name}が一面を焼き払った:クリーチャーすべてに8点のダメージ`, p);
+          for (const q of this.players) for (const c of [...this.creatures(q.id)]) if (c !== src) this.dealDamage(src, c, 8);
+          if (src.zone === "battlefield") {
+            this.move(src, "library");
+            this.addLog(`${src.card.name}は飛び去り、ライブラリーの一番下に置かれた`, src.owner);
+          }
+        } else {
+          this.addLog(`${src.card.name}が一面を焼き払った:ほかのクリーチャーすべてに8点のダメージ`, p);
+          for (const q of this.players) for (const c of [...this.creatures(q.id)]) if (c !== src) this.dealDamage(src, c, 8);
+        }
+        break;
+      }
+      case "selfPowerDmg": {
+        const t = this.refObj(ctx, e.tg);
+        const n = src.zone === "battlefield" ? this.power(src) : src.lastPower ?? src.card.power ?? 0;
+        if (!t || n <= 0) break;
+        this.addLog(`${src.card.name}の雷が${t.card.name}に${n}点のダメージ`, p);
+        this.dealDamage(src, t, n);
+        break;
+      }
+      case "rebelFire": {
+        const x = ctx.item.x;
+        this.addLog(`叛火の大逆:すべてに1点のダメージを${x}回`, p);
+        for (let i = 0; i < x; i++) {
+          for (const q of this.players) for (const c of [...this.creatures(q.id)]) this.dealDamage(src, c, 1);
+          for (const q of [p, opp] as PlayerId[]) this.dealDamage(src, { kind: "player", id: q }, 1);
+          this.checkState();
+        }
+        break;
+      }
+      case "chainLook": {
+        const t = this.refObj(ctx, e.tg);
+        if (!t) break;
+        const n = this.colorsOf(t).length;
+        const seen = pl.library.filter((o) => !this.isAbyss(o)).slice(0, n);
+        if (!seen.length) {
+          this.addLog(`断ち切れない鎖:${t.card.name}は色を持たないので、何も見なかった`, p);
+          break;
+        }
+        const DEST = ["手札", "マナゾーン", "墓地", "追放", "ライブラリーの一番下"];
+        const toGrave: Obj[] = [];
+        const toExile: Obj[] = [];
+        for (const c of seen) {
+          const i = await this.ask<number>(p, { kind: "mode", prompt: `断ち切れない鎖:《${c.card.name}》をどこに置きますか?`, options: DEST, source: src, modes: [], subject: c });
+          const k = Math.max(0, Math.min(4, Math.floor(i ?? 0)));
+          if (k === 0) this.move(c, "hand");
+          else if (k === 1) this.move(c, "mana", { tapped: true });
+          else if (k === 2) {
+            this.move(c, "graveyard");
+            toGrave.push(c);
+          } else if (k === 3) {
+            this.move(c, "exile");
+            toExile.push(c);
+          } else this.move(c, "library");
+          this.addLog(`断ち切れない鎖:${c.card.name}を${DEST[k]}に置いた`, p);
+        }
+        const dmg = toGrave.filter((c) => isCreatureCard(c.card)).reduce((t2, c) => t2 + (c.card.power ?? 0), 0);
+        const foes = this.creatures(opp).filter((c) => this.targetable(c, p));
+        if (dmg > 0 && foes.length && !this.fogActive()) {
+          const [v] = await this.askCards(p, `断ち切れない鎖:${dmg}点のダメージを与える相手のクリーチャーを選んでください`, foes, 1, "pick");
+          this.addLog(`断ち切れない鎖:${v.card.name}に${dmg}点のダメージ`, p);
+          this.dealDamage(src, v, dmg);
+          this.checkState();
+        }
+        if (toExile.length) {
+          const mv = Math.max(...toExile.map((c) => manaValue(c.card.cost)));
+          const back = this.players.flatMap((q) => this.creatures(q.id)).filter((c) => manaValue(c.card.cost) <= mv);
+          for (const c of back) this.move(c, "hand");
+          if (back.length) this.addLog(`断ち切れない鎖:マナ総量${mv}以下のクリーチャー(${back.map((c) => c.card.name).join("、")})を手札に戻した`, p);
+        }
+        break;
+      }
+      case "eggHatch": {
+        const h = src.hatch ?? 0;
+        const top = pl.library[0];
+        if (!top || this.isAbyss(top)) break;
+        const dragon = isCreatureCard(top.card) && (top.card.subtype ?? "").split("・").includes("ドラゴン");
+        this.addLog(`ドラゴンのタマゴが割れた:ライブラリーの一番上は${top.card.name}(孵化カウンター${h}個)`, p);
+        if (dragon && manaValue(top.card.cost) <= h) {
+          this.addLog(`${top.card.name}が孵った`, p);
+          this.freeCastUid = top.uid;
+          try {
+            await this.cast(p, top, "hand");
+          } finally {
+            this.freeCastUid = undefined;
+          }
+          if (top.zone === "library") this.move(top, "library");
+        } else {
+          this.move(top, "library");
+          this.addLog(`${top.card.name}はライブラリーの一番下に置かれた`, p);
+        }
+        break;
+      }
+      case "custosHeal": {
+        src.healPending = undefined;
+        if (src.zone !== "battlefield") break;
+        const hurt = src.damage > 0 || [...src.temp, ...src.perm].some((m) => m.p < 0 || m.t < 0);
+        const arts = pl.battlefield.filter((x) => x.card.type.includes("アーティファクト"));
+        if (!hurt || !arts.length) break;
+        if (!(await this.askYesNo(p, `${src.card.name}:アーティファクトを1つ生け贄に捧げて、傷を治しますか?`, "may", src))) break;
+        const [a0] = await this.askCards(p, "生け贄に捧げるアーティファクトを選んでください", arts, 1, "sacCost");
+        this.sacrifice(a0, p);
+        src.damage = 0;
+        src.deathtouched = false;
+        src.temp = src.temp.filter((m) => m.p >= 0 && m.t >= 0);
+        src.perm = src.perm.filter((m) => m.p >= 0 && m.t >= 0);
+        this.addLog(`${src.card.name}は${a0.card.name}を取り込み、傷を治した`, p);
         break;
       }
       case "genField": {
@@ -5239,7 +5704,7 @@ export class Game {
       case "mill": {
         const who = e.who === "opp" ? opp : p;
         const lib = this.players[who].library;
-        const n = Math.min(this.amount(e.n, ctx), lib.length);
+        const n = Math.min(this.amount(e.n, ctx), lib.filter((o) => !this.isAbyss(o)).length);
         for (let i = 0; i < n; i++) this.move(lib[0], "graveyard");
         this.addLog(`${this.players[who].name}のライブラリーの上から${n}枚を墓地に置いた`, p);
         break;
@@ -5251,7 +5716,8 @@ export class Game {
     const pl = this.players[p];
     for (let i = 0; i < n; i++) {
       const o = pl.library[0];
-      if (!o) {
+      // 呑淵竜はライブラリーを離れないので、これしかなければ引けない
+      if (!o || this.isAbyss(o)) {
         pl.drewFromEmpty = true;
         return;
       }
@@ -5273,6 +5739,28 @@ export class Game {
   // ------------------------------------------------------------ 状況起因処理
   checkState() {
     this.processReturns();
+    for (const pl of this.players) {
+      // 呑淵竜:ライブラリーが表向きのこれだけになったら、裏返して戦場に出す
+      this.keepAbyssBottom(pl.library);
+      if (pl.library.length && pl.library.every((o) => this.isAbyss(o))) {
+        for (const o of [...pl.library]) {
+          if (!o.card.back) continue;
+          o.front = o.card;
+          o.card = o.card.back;
+          this.addLog(`山が尽き、深淵がひらいた:《${o.card.name}》が現れた`, pl.id);
+          this.enterBattlefield(o, o.owner);
+        }
+      }
+    }
+    // 彫氷竜:対戦相手の、麻痺カウンターを持つクリーチャーは、タップして氷像になる
+    for (const q of this.players)
+      if (q.battlefield.some((g) => abilityOf(g.card, "glacies")))
+        for (const c of this.creatures(this.other(q.id)))
+          if ((c.stun ?? 0) > 0 && !c.statue) {
+            c.statue = true;
+            c.tapped = true;
+            this.addLog(`${c.card.name}は凍りつき、氷像になった`, q.id);
+          }
     // 霊龍 ウソラワタリのコピー:手札に加えられたら、対戦相手(元の側)の戦場に出る
     if (this.pendingUso.length) {
       const list = this.pendingUso.splice(0);
@@ -5290,7 +5778,11 @@ export class Game {
           if (!isCreatureCard(o.card) || this.anchored(o)) continue;
           const lethal = o.damage >= this.toughness(o) || (o.deathtouched && o.damage > 0);
           if (this.toughness(o) <= 0 || (lethal && !this.hasKw(o, "破壊不能"))) {
+            // 白鎖竜 クストス カテナ:破壊したクリーチャーの色を得て、竜乳の結晶を出す
+            const killer = lethal && o.lastHitBy !== undefined ? this.find(o.lastHitBy) : undefined;
+            const colors = this.colorsOf(o);
             this.die(o);
+            if (killer && killer.zone === "battlefield" && abilityOf(killer.card, "custos") && (o.zone as Zone) !== "battlefield") this.custosKill(killer, colors);
             changed = true;
           }
         }
@@ -5323,13 +5815,40 @@ export class Game {
       }
       if (!changed) break;
     }
-    const lost = this.players.map((p) => p.life <= 0 || p.drewFromEmpty);
+    // 白鎖竜:ダメージやマイナスの修整を受けても生きていたら、アーティファクトを生け贄に捧げて回復してもよい
+    for (const q of this.players)
+      for (const o of q.battlefield)
+        if (abilityOf(o.card, "custos") && !o.healPending && (o.damage > 0 || [...o.temp, ...o.perm].some((m) => m.p < 0 || m.t < 0)) && q.battlefield.some((x) => x.card.type.includes("アーティファクト"))) {
+          o.healPending = true;
+          this.pendingTriggers.push({ obj: o, ability: { a: "trigger", on: "etb", effects: [{ do: "custosHeal" }] }, controller: o.controller });
+        }
+    // 溢精竜 アビッスス フレンスが戦場にいるかぎり、そのプレイヤーはゲームに負けない
+    const safe = this.players.map((p) => p.battlefield.some((o) => abilityOf(o.card, "abyssNoLose")));
+    for (const p of this.players) if (safe[p.id]) p.drewFromEmpty = false;
+    const lost = this.players.map((p) => !safe[p.id] && (p.life <= 0 || p.drewFromEmpty));
     if (lost[0] || lost[1]) {
       this.winner = lost[0] && lost[1] ? null : lost[0] ? 1 : 0;
       this.addLog(this.winner === null ? "引き分け" : `${this.players[this.winner].name}の勝ち`);
       throw new GameOver(this.winner);
     }
     this.update();
+  }
+
+  /** 白鎖竜 クストス カテナ:破壊したクリーチャーの色を得て、竜乳の結晶を1つ出す */
+  private custosKill(k: Obj, colors: Color[]) {
+    const before = this.colorsOf(k);
+    const add = colors.filter((c) => !before.includes(c));
+    if (add.length) {
+      k.gainedColors = [...(k.gainedColors ?? []), ...add];
+      this.addLog(`${k.card.name}は倒した相手の色(${add.map((x) => COLOR_JA[x]).join("・")})を吸い取った`, k.controller);
+    }
+    const cr = abilityOf(k.card, "custos")?.crystal as Card | undefined;
+    if (cr) {
+      const g = this.newObj(cr, k.controller, "battlefield");
+      g.generated = true;
+      this.players[k.controller].battlefield.push(g);
+      this.addLog(`${k.card.name}:《${cr.name}》が生まれた`, k.controller);
+    }
   }
 
   // ------------------------------------------------------------ 優先権
@@ -5388,11 +5907,22 @@ export class Game {
           o.tapped = false;
           this.addLog(`${o.card.name}がアンタップした`, o.controller);
         }
+    // 戦闘の開始時(第17弾の追加):燈海竜の電撃、対戦相手が黒い太陽や夜霧竜を唱える機会
+    this.step = "beginCombat";
+    for (const o of [...this.players[p].battlefield]) if (abilityOf(o.card, "mareZap") && o.zone === "battlefield") await this.mareZap(o);
+    const d0 = this.other(p);
+    if (this.pendingTriggers.length || this.actionOptions(d0).some((a) => a.type === "cast" && (() => { const c = this.find(a.uid)?.card; return !!c && (!!abilityOf(c, "blackSunTiming") || !!abilityOf(c, "nebulaFog")); })())) await this.priorityStep();
+    if (this.winner !== undefined) return;
+    // 夜霧竜:夜の霧のターンは攻撃先を選べない(攻撃できない)
+    if (this.fogActive()) {
+      this.addLog("夜の霧で何も見えない。誰も攻撃できない", p);
+      return;
+    }
     // 1体ずつ攻撃する(デュエマ式)。攻撃先はプレイヤーか、相手のタップしているクリーチャー
     const attackedNow = new Set<number>();
     const allAttackers: Obj[] = [];
     while (this.winner === undefined) {
-      const candidates = this.creatures(p).filter((o) => this.canAttack(o) && !attackedNow.has(o.uid));
+      const candidates = this.creatures(p).filter((o) => this.canAttack(o) && !attackedNow.has(o.uid) && (this.attackableFoes(o).length > 0 || this.canAttackDirectly(o)));
       if (candidates.length === 0) break;
       this.step = "attack";
       this.combat = null;
@@ -5420,6 +5950,32 @@ export class Game {
     if (comic >= 2) this.gainApplause(p, "喜劇", comic >= 3 ? 2 : 1, true);
   }
 
+  /** 燈海竜 マレ フルゲンス:戦闘の開始時、コストに{U}を含む相手のクリーチャーすべてに4点。死亡した数まで、相手のクリーチャーか相手に4点 */
+  private async mareZap(src: Obj) {
+    const p = src.controller;
+    const d = this.other(p);
+    const wet = this.creatures(d).filter((c) => this.costHasU(c));
+    if (!wet.length) return;
+    this.addLog(`${src.card.name}の雷:濡れたもの(${wet.map((c) => c.card.name).join("、")})に4点のダメージ`, p);
+    for (const c of wet) this.dealDamage(src, c, 4);
+    this.checkState();
+    let k = wet.filter((c) => c.zone !== "battlefield").length;
+    const hit = new Set<string>();
+    while (k-- > 0 && !this.fogActive()) {
+      const options: TargetRef[] = [
+        ...this.creatures(d).filter((c) => this.targetable(c, p) && !hit.has(`o${c.uid}`)).map((c) => ({ kind: "obj" as const, uid: c.uid, zone: c.zone })),
+        ...(hit.has("p") ? [] : [{ kind: "player" as const, id: d }]),
+      ];
+      if (!options.length) break;
+      const pick = options.length === 1 ? options[0] : await this.ask<TargetRef>(p, { kind: "target", prompt: `${src.card.name}:連鎖の雷の対象を選んでください(4点)`, spec: { t: "any" }, options, source: src, effects: [{ do: "damage", n: 4, tg: 0 } as Effect], index: 0 });
+      const t = options.find((o) => JSON.stringify(o) === JSON.stringify(pick)) ?? options[0];
+      hit.add(t.kind === "player" ? "p" : `o${(t as { uid: number }).uid}`);
+      this.addLog(`連鎖の雷:${this.describeRef(t)}に4点のダメージ`, p);
+      this.dealDamage(src, t, 4);
+      this.checkState();
+    }
+  }
+
   /** 攻撃できる相手のクリーチャー(遊戯王式:どのクリーチャーでも) */
   attackableFoes(a: Obj): Obj[] {
     return this.creatures(this.other(a.controller)).filter((o) => !this.galvasIncomplete(o));
@@ -5427,6 +5983,8 @@ export class Game {
 
   /** 相手プレイヤーに直接攻撃できるか:相手の場がガラ空き、飛行(相手に飛行・到達がいない)、威圧・大威圧 */
   canAttackDirectly(a: Obj): boolean {
+    // 白鎖竜 クストス カテナ:プレイヤーを攻撃できない
+    if (abilityOf(a.card, "custos")) return false;
     const foes = this.attackableFoes(a);
     if (foes.length === 0) return true;
     if (this.hasKw(a, "飛行") && !foes.some((o) => this.hasKw(o, "飛行") || this.hasKw(o, "到達"))) return true;
@@ -5445,6 +6003,11 @@ export class Game {
     this.combat = { attackers: [a.uid], blocks: {}, target: target?.uid };
     this.addLog(target ? `${a.card.name}で${target.card.name}に攻撃した` : `${a.card.name}で${this.players[d].name}に攻撃した`, p);
     this.queueTriggers("attacks", [a]);
+    // 白鎖竜:青を持つなら、攻撃するたびカードを1枚引く
+    if (abilityOf(a.card, "custos") && this.colorsOf(a).includes("U")) {
+      this.draw(p, 1);
+      this.addLog(`${a.card.name}:青の力でカードを1枚引いた`, p);
+    }
     // 装備しているクリーチャーが攻撃するたび(第15弾のレッスン)
     this.queueTriggers("equippedAttacks", this.players[p].battlefield.filter((o) => o.attachedTo === a.uid));
     // 自分のクリーチャーが攻撃するたび(任務など)
@@ -5598,8 +6161,36 @@ export class Game {
 
   // ------------------------------------------------------------ ゲームの流れ
   /** ゲーム開始時の処理(ライブラリーを切る前) */
+  /** 呑淵竜:淵の呼び声 */
+  private abyssCall(p: PlayerId) {
+    const pl = this.players[p];
+    const milled = pl.library.filter((o) => !this.isAbyss(o)).slice(0, 3);
+    for (const o of milled) this.move(o, "graveyard");
+    const n = milled.filter((o) => isCreatureCard(o.card)).length;
+    this.addLog(`淵の呼び声:ライブラリーの上から${milled.length}枚を墓地に置いた${n ? `(クリーチャー${n}枚)` : ""}`, p);
+    const ab = this.players.flatMap((q) => [...q.library, ...q.battlefield, ...q.graveyard]).find((o) => o.owner === p && abilityOf(o.front ?? o.card, "abyssus"));
+    const hirudo = (ab ? abilityOf(ab.front ?? ab.card, "abyssus")?.hirudo : undefined) as Card | undefined;
+    for (let i = 0; i < n; i++) {
+      this.faithLife(p, pl.life, pl.life - 1);
+      pl.life -= 1;
+      if (hirudo) {
+        const g = this.newObj(hirudo, p, "limbo");
+        g.generated = true;
+        this.enterBattlefield(g, p);
+      }
+    }
+    if (n) this.addLog(`淵の呼び声:${n}点のダメージを受け、《吸精虫 ヒルド》を${n}体生み出した`, p);
+    this.checkState();
+  }
+
   gameStart() {
     for (const [i, pl] of this.players.entries()) {
+      // 呑淵竜 アビッスス ウォラクス:ライブラリーの一番下に表向きで置き、淵の呼び声を得る
+      if (pl.library.some((o) => abilityOf(o.card, "abyssus"))) {
+        pl.abyssCall = true;
+        this.keepAbyssBottom(pl.library);
+        this.addLog("呑淵竜 アビッスス ウォラクス:ライブラリーの一番下で、深淵がひらくのを待っている(淵の呼び声を得た)", i as PlayerId);
+      }
       const all = [...pl.library, ...pl.extra];
       const an = all.map((o) => abilityOf(o.card, "analyzer")).find((a) => a);
       if (an) {
@@ -5698,11 +6289,18 @@ export class Game {
     this.step = "untap";
     for (const o of pl.battlefield) {
       if (o.freeze) o.freeze = false;
+      else if (abilityOf(o.card, "glacies")) o.tapped = false;
       else if (o.tapped && (o.stun ?? 0) > 0) {
         // 麻痺カウンター:アンタップする代わりに1個取り除く
         o.stun = o.stun! - 1;
         this.noteRemoved(1);
-      } else o.tapped = false;
+      } else {
+        o.tapped = false;
+        if (o.statue) {
+          o.statue = undefined;
+          this.addLog(`${o.card.name}の氷が解けた`, p);
+        }
+      }
       o.sick = false;
     }
     for (const o of pl.mana) o.tapped = false;
@@ -5722,6 +6320,7 @@ export class Game {
       q.evolvedThisTurn = false;
       q.trapsSetThisTurn = 0;
       q.castThisTurn = 0;
+      q.redCastThisTurn = 0;
       for (const o of q.battlefield) o.attackedThisTurn = false;
     }
     this.onceUsed.clear();
@@ -5739,6 +6338,27 @@ export class Game {
       }
     this.checkState();
     this.queueTriggers("upkeep", this.sources(p));
+    // 溢精竜:対戦相手のアップキープの開始時、パワーとタフネスの合計が50以上なら黒い太陽を手札に
+    for (const o of this.players[this.other(p)].battlefield) {
+      const bs = abilityOf(o.card, "blackSunGen");
+      if (!bs || this.power(o) + this.toughness(o) < 50) continue;
+      const owner = this.players[o.controller];
+      if (owner.hand.some((h) => h.card.name === (bs.card as Card).name)) continue;
+      const g = this.newObj(bs.card as Card, o.controller, "hand");
+      g.generated = true;
+      owner.hand.push(g);
+      this.addLog(`${o.card.name}の中に、黒い太陽が生まれた`, o.controller);
+    }
+    await this.priorityStep();
+    // 夜霧竜:霧隠れで追放したものは、次のアップキープの終わりに戻る(夜の霧は出ない)
+    for (const r of this.nebulaReturns.splice(0)) {
+      if (r.after >= this.turn || r.o.zone !== "exile") {
+        if (r.o.zone === "exile") this.nebulaReturns.push(r);
+        continue;
+      }
+      this.addLog(`${r.o.card.name}が霧の中から戻ってきた`, r.o.owner);
+      this.enterBattlefield(r.o, r.o.owner);
+    }
     await this.priorityStep();
     // ドロー
     this.step = "draw";
@@ -5766,6 +6386,15 @@ export class Game {
         if (o.nightTurn === this.turn && abilityOf(o.card, "nightRaid")) {
           this.addLog(`${o.card.name}は夜の闇に帰り、ライブラリーの一番下に置かれた`, o.controller);
           this.move(o, "library");
+        }
+    // 呑淵竜:淵の呼び声(あなたのターンの終わりに切削3。クリーチャー1枚につき1点を受けて吸精虫 ヒルドを出す)
+    if (pl.abyssCall) this.abyssCall(p);
+    // ドラゴンのタマゴ:このターンに唱えた赤の呪文の数だけ孵化カウンター
+    for (const q of this.players)
+      for (const o of q.battlefield)
+        if (abilityOf(o.card, "dragonEgg") && (q.redCastThisTurn ?? 0) > 0) {
+          o.hatch = (o.hatch ?? 0) + q.redCastThisTurn!;
+          this.addLog(`${o.card.name}の孵化カウンターが${q.redCastThisTurn}個増えた(${o.hatch}個)`, q.id);
         }
     // 虚竜 セミソムヌス:麻痺カウンターがあるなら、コントローラーに無作為に何かが起きる
     for (const o of [...pl.battlefield]) if (abilityOf(o.card, "semisomnus") && (o.stun ?? 0) > 0 && o.zone === "battlefield") await this.semiRandom(o);

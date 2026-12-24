@@ -374,6 +374,25 @@ export type Effect = Common &
     /** card を n 枚生成して戦場に出す */
     | { do: "genField"; card: unknown; n: number }
     | { do: "teachBlast" }
+    /** 第17弾の追加(2026-12-24) */
+    | { do: "mareWet" }
+    | { do: "abyssAbsorb" }
+    | { do: "blackSun" }
+    | { do: "devilMill" }
+    | { do: "endBegin" }
+    | { do: "glaciesEtb" }
+    | { do: "glaciesPump" }
+    | { do: "statueShatter" }
+    | { do: "nebulaFreeze" }
+    | { do: "nebulaHail" }
+    | { do: "mirrorBeauty"; card: unknown }
+    | { do: "beautyFade" }
+    | { do: "milvusEtb" }
+    | { do: "selfPowerDmg"; tg: number }
+    | { do: "rebelFire" }
+    | { do: "chainLook"; tg: number }
+    | { do: "eggHatch" }
+    | { do: "custosHeal" }
   );
 
 export type TriggerEvent =
@@ -418,6 +437,8 @@ export type TriggerEvent =
   | "tapped"
   /** このカードが生成されたとき(マナゾーンに生成されたものは紋章) */
   | "created"
+  /** このクリーチャーが戦闘以外でダメージを受けるたび(第17弾 叛雷竜) */
+  | "noncombatDamaged"
   /** filter に合う自分のクリーチャーが攻撃するたび(1体ごと。第13弾) */
   | "allyAttacks"
   /** filter に合う自分のクリーチャーがブロックするたび(1体ごと) */
@@ -495,6 +516,8 @@ export type DragonAlt = {
 
 export type ActivatedCost = {
   mana?: string;
+  /** このクリーチャーの麻痺カウンターを n 個取り除く(第17弾 彫氷竜) */
+  stunSelf?: number;
   tap?: boolean;
   /** 自分のクリーチャー1体を生け贄に捧げる(filter で絞れる) */
   sac?: Filter;
@@ -621,6 +644,24 @@ export type Ability = { text?: string } & (
   | { a: "tremor" }
   /** ウソラワタリのコピー:手札に加えられたとき、対戦相手の戦場に出る */
   | { a: "usoCopy" }
+  /** 第17弾の追加(2026-12-24) */
+  | { a: "mareZap" }
+  | { a: "abyssus"; hirudo: unknown }
+  | { a: "hirudo" }
+  | { a: "furensGain" }
+  | { a: "effectImmune" }
+  | { a: "blackSunGen"; card: unknown }
+  | { a: "abyssNoLose" }
+  | { a: "blackSunCost" }
+  | { a: "blackSunTiming" }
+  | { a: "endBeginX" }
+  | { a: "glacies" }
+  | { a: "glaciesFeed" }
+  | { a: "nebulaFog" }
+  | { a: "nebulaHide" }
+  | { a: "wardDamage" }
+  | { a: "custos"; crystal: unknown }
+  | { a: "dragonEgg" }
   /** 裏方:プロデュースで、指定のタイプでなくてもこのカードを捨ててよい(第15弾) */
   | { a: "backstage" }
   | { a: "idolLesson"; genre: Genre; need: "creature" | "spell" | "perm"; flip: LessonFlip }

@@ -1317,8 +1317,8 @@ export function toLastWord(abilities) {
   const out = [];
   for (const ab of abilities ?? []) {
     if (ab.a === "activated" && ab.cost?.sacSelf && ab.effects?.length && !ab.effects.every((e) => e.do === "addMana")) {
-      out.push({ a: "activated", cost: ab.cost, effects: [] });
-      out.push({ a: "trigger", on: "sacrificed", effects: ab.effects, ...(ab.targets ? { targets: ab.targets } : {}) });
+      out.push({ a: "activated", cost: ab.cost, effects: [], ...(ab.text !== undefined ? { text: ab.text } : {}) });
+      out.push({ a: "trigger", on: "sacrificed", effects: ab.effects, ...(ab.targets ? { targets: ab.targets } : {}), ...(ab.text !== undefined ? { text: "" } : {}) });
     } else out.push(ab);
   }
   return out;
