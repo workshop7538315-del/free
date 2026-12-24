@@ -6164,6 +6164,8 @@ export class Game {
   /** 呑淵竜:淵の呼び声 */
   private abyssCall(p: PlayerId) {
     const pl = this.players[p];
+    // ライブラリーが20枚以下のときだけ(2026-12-24 調整。最初から働くと勝率がほぼ100%になった)
+    if (pl.library.length > 20) return;
     const milled = pl.library.filter((o) => !this.isAbyss(o)).slice(0, 3);
     for (const o of milled) this.move(o, "graveyard");
     const n = milled.filter((o) => isCreatureCard(o.card)).length;
