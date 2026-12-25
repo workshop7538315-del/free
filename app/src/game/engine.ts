@@ -6162,10 +6162,16 @@ export class Game {
   // ------------------------------------------------------------ ゲームの流れ
   /** ゲーム開始時の処理(ライブラリーを切る前) */
   /** 呑淵竜:淵の呼び声 */
-  private abyssCall(p: PlayerId) {
+  private async abyssCall(p: PlayerId) {
     const pl = this.players[p];
-    // ライブラリーが20枚以下のときだけ(2026-12-24 調整。最初から働くと勝率がほぼ100%になった)
-    if (pl.library.length > 20) return;
+    // ライブラリーが20枚以下なら、手札を1枚捨ててもよい。そうしたら働く(2026-12-25 ユーザー決定。最初から無料で働くと勝率がほぼ100%になった)
+    if (pl.library.length > 20 || !pl.hand.length) return;
+    const ab0 = [...pl.library].reverse().find((o) => this.isAbyss(o));
+    if (!(await this.askYesNo(p, "淵の呼び声:手札を1枚捨てて、ライブラリーで切削 3 を行いますか?(クリーチャー1枚につき1点を受け、吸精虫 ヒルドを出す)", "may", ab0))) return;
+    const [x] = await this.askCards(p, "淵の呼び声:捨てるカードを1枚選んでください", pl.hand, 1, "discard");
+    if (!x) return;
+    this.move(x, "graveyard");
+    this.addLog(`淵の呼び声:${x.card.name}を捨てた`, p);
     const milled = pl.library.filter((o) => !this.isAbyss(o)).slice(0, 3);
     for (const o of milled) this.move(o, "graveyard");
     const n = milled.filter((o) => isCreatureCard(o.card)).length;
@@ -6390,7 +6396,7 @@ export class Game {
           this.move(o, "library");
         }
     // 呑淵竜:淵の呼び声(あなたのターンの終わりに切削3。クリーチャー1枚につき1点を受けて吸精虫 ヒルドを出す)
-    if (pl.abyssCall) this.abyssCall(p);
+    if (pl.abyssCall) await this.abyssCall(p);
     // ドラゴンのタマゴ:このターンに唱えた赤の呪文の数だけ孵化カウンター
     for (const q of this.players)
       for (const o of q.battlefield)

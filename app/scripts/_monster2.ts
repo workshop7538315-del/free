@@ -102,7 +102,8 @@ const main = (g: any, p: PlayerId = 0) => {
   const g = mk([ab, ...Array.from({ length: 6 }, () => bear), ...filler(3)], filler(40));
   g.gameStart();
   const life = g.players[0].life;
-  g.abyssCall(0);
+  for (let i = 0; i < 2; i++) put(g, 0, bear, "hand");
+  await g.abyssCall(0);
   const hs = g.players[0].battlefield.filter((o: any) => o.card.name === "吸精虫 ヒルド");
   ok(hs.length === 3 && g.players[0].life === life - 3, `淵の呼び声:クリーチャー3枚で3点受けてヒルド3体(${hs.length}、ライフ${g.players[0].life})`);
   g.gainLife(0, 2);
