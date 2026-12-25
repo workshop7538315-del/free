@@ -6164,10 +6164,12 @@ export class Game {
   /** 呑淵竜:淵の呼び声 */
   private async abyssCall(p: PlayerId) {
     const pl = this.players[p];
-    // ライブラリーが20枚以下なら、手札を1枚捨ててもよい。そうしたら働く(2026-12-25 ユーザー決定。最初から無料で働くと勝率がほぼ100%になった)
-    if (pl.library.length > 20 || !pl.hand.length) return;
+    // 手札を1枚捨ててもよい。そうしたなら切削3。ダメージとヒルドは、ライブラリーが20枚以下のときだけ
+    //   (2026-12-25 ユーザー決定。最初から無料で働くと勝率がほぼ100%になった)
+    if (!pl.hand.length) return;
+    const deep = pl.library.length <= 20;
     const ab0 = [...pl.library].reverse().find((o) => this.isAbyss(o));
-    if (!(await this.askYesNo(p, "淵の呼び声:手札を1枚捨てて、ライブラリーで切削 3 を行いますか?(クリーチャー1枚につき1点を受け、吸精虫 ヒルドを出す)", "may", ab0))) return;
+    if (!(await this.askYesNo(p, `淵の呼び声:手札を1枚捨てて、ライブラリーで切削 3 を行いますか?${deep ? "(クリーチャー1枚につき1点を受け、吸精虫 ヒルドを出す)" : "(ライブラリーが20枚以下になるまで、ヒルドは出ない)"}`, "may", ab0))) return;
     const [x] = await this.askCards(p, "淵の呼び声:捨てるカードを1枚選んでください", pl.hand, 1, "discard");
     if (!x) return;
     this.move(x, "graveyard");
@@ -6178,7 +6180,7 @@ export class Game {
     this.addLog(`淵の呼び声:ライブラリーの上から${milled.length}枚を墓地に置いた${n ? `(クリーチャー${n}枚)` : ""}`, p);
     const ab = this.players.flatMap((q) => [...q.library, ...q.battlefield, ...q.graveyard]).find((o) => o.owner === p && abilityOf(o.front ?? o.card, "abyssus"));
     const hirudo = (ab ? abilityOf(ab.front ?? ab.card, "abyssus")?.hirudo : undefined) as Card | undefined;
-    for (let i = 0; i < n; i++) {
+    for (let i = 0; i < n && deep; i++) {
       this.faithLife(p, pl.life, pl.life - 1);
       pl.life -= 1;
       if (hirudo) {
@@ -6187,7 +6189,7 @@ export class Game {
         this.enterBattlefield(g, p);
       }
     }
-    if (n) this.addLog(`淵の呼び声:${n}点のダメージを受け、《吸精虫 ヒルド》を${n}体生み出した`, p);
+    if (n && deep) this.addLog(`淵の呼び声:${n}点のダメージを受け、《吸精虫 ヒルド》を${n}体生み出した`, p);
     this.checkState();
   }
 
