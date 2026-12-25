@@ -1247,6 +1247,8 @@ function chooseYesNo(g: Game, p: PlayerId, d: Extract<Decision, { kind: "yesno" 
     case "lookTop":
       return !!d.obj && manaValue(d.obj.card.cost) > me.mana.length + 3;
     case "may": {
+      // 呑淵竜の淵の呼び声:ヒルドが出る(山札20枚以下)か、手札が余っているときだけ捨てる
+      if (d.prompt.startsWith("淵の呼び声")) return me.library.length <= 20 || me.hand.length >= 5;
       // 全体ダメージ:相手が失うものが自分より大きいときだけ
       const m = d.prompt.match(/各クリーチャーに(\d+)点のダメージ/);
       if (m) {
